@@ -121,8 +121,19 @@ function pick(i: number) {
   const ok = i === q.value.answerIndex
   emit('answer', { isCorrect: ok, answer: i < 0 ? 'わからない' : q.value.format === 'image' ? choiceLabel(i) : `${CIRCLED[i]} ${choices.value[i] ?? ''}`.trim() })
 }
+/** 消去法: 違うと思う選択肢に一時的に取り消し線を付ける（解答すると消える。記録はしない） */
+const struck = ref<Set<number>>(new Set())
+function toggleStrike(i: number) {
+  if (revealed.value) return
+  const n = new Set(struck.value)
+  if (n.has(i)) n.delete(i)
+  else n.add(i)
+  struck.value = n
+  haptic()
+}
+watch(() => q.value.id, () => (struck.value = new Set()))
 function choiceClass(i: number) {
-  if (!revealed.value) return { sel: selected.value === i }
+  if (!revealed.value) return { sel: selected.value === i, struck: struck.value.has(i) }
   return { ok: i === q.value.answerIndex, ng: selected.value === i && i !== q.value.answerIndex, dim: i !== q.value.answerIndex && i !== selected.value }
 }
 
@@ -426,11 +437,15 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
           <span v-else-if="!revealed" class="gq-nums-hint">答えを考えてから、下の「答えを見る」で解答欄を表示して ○／× を付けてください</span>
         </div>
         <div v-else-if="q.format === 'choice'" class="gq-choices">
-          <button v-for="(c, i) in choices" :key="i" class="gq-choice" :class="choiceClass(i)" :disabled="revealed" @click="pick(i)">
-            <span class="n dm">{{ CIRCLED[i] }}</span>
-            <span class="t dm"><template v-for="(s, k) in ulSegments(c)" :key="k"><u v-if="s.u" class="ul">{{ s.t }}</u><template v-else>{{ s.t }}</template></template></span>
-            <span class="mk">{{ revealed ? (i === q.answerIndex ? '○' : selected === i ? '×' : '') : '' }}</span>
-          </button>
+          <div v-for="(c, i) in choices" :key="i" class="gq-choice-row" :class="{ withx: !revealed }">
+            <button class="gq-choice" :class="choiceClass(i)" :disabled="revealed" @click="pick(i)">
+              <span class="n dm">{{ CIRCLED[i] }}</span>
+              <span class="t dm"><template v-for="(s, k) in ulSegments(c)" :key="k"><u v-if="s.u" class="ul">{{ s.t }}</u><template v-else>{{ s.t }}</template></template></span>
+              <span class="mk">{{ revealed ? (i === q.answerIndex ? '○' : selected === i ? '×' : '') : '' }}</span>
+            </button>
+            <!-- 消去法: 違うと思う選択肢に取り消し線（解答するまでの一時的な印） -->
+            <button v-if="!revealed" type="button" class="gq-x" :class="{ on: struck.has(i) }" :aria-label="struck.has(i) ? '取り消し線を消す' : '取り消し線を付ける（消去法）'" :title="struck.has(i) ? '取り消し線を消す' : '違うと思う選択肢に取り消し線（消去法）'" @click="toggleStrike(i)">✕</button>
+          </div>
         </div>
         <div v-else-if="q.format === 'error'" class="gq-nums">
           <button v-for="(c, i) in choices" :key="i" class="num" :class="choiceClass(i)" :disabled="revealed" :title="c" @click="pick(i)">{{ CIRCLED[i] }}</button>
@@ -568,6 +583,43 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+.gq-choice-row {
+  display: flex;
+  align-items: stretch;
+  min-width: 0;
+}
+.gq-choice-row .gq-choice {
+  flex: 1;
+  min-width: 0;
+}
+.gq-choice-row.withx .gq-choice {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+  border-right: none;
+}
+.gq-x {
+  flex-shrink: 0;
+  width: 38px;
+  border: 1.5px solid #e3e6ea;
+  border-radius: 0 12px 12px 0;
+  background: #fff;
+  color: #b4bac3;
+  font-size: 13px;
+  cursor: pointer;
+}
+.gq-x.on {
+  color: #c0444f;
+  background: #fdeef0;
+}
+.gq-choice.struck {
+  color: #9aa1ab;
+  background: #f6f7f9;
+}
+.gq-choice.struck .t {
+  text-decoration: line-through;
+  text-decoration-thickness: 2px;
+  text-decoration-color: #c0444f;
 }
 .gq-choice {
   display: flex;

@@ -751,6 +751,7 @@ watch([listQ, listChapter, listStatus], () => (listLimit.value = 60))
           @unsure="onUnsure"
           @override="onOverride"
           @revealed="peeked = true"
+          @image-changed="Object.assign(current, $event)"
         />
         <div v-if="currentResult && current.stat?.review" class="next-chip">次の復習: {{ current.stat.review.intervalLabel }}後<span v-if="currentResult.elapsedMs !== null">　・　解答 {{ fmtSec(currentResult.elapsedMs) }}</span></div>
         <!-- 数学の例題: 間違いノートを作成（解答前でも可。問題の切り抜き・正解・解説を 1 ページに。分類とデッキは自動）。作成済みならそのページを開く -->

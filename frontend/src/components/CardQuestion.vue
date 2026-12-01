@@ -13,8 +13,9 @@
  */
 import { computed, onMounted, ref, watch } from 'vue'
 import AuthImage from '@/components/AuthImage.vue'
+import CardImageEditor from '@/components/CardImageEditor.vue'
 import ScratchPad from '@/components/ScratchPad.vue'
-import { cardsApi } from '@/api/cards'
+import { cardsApi, type CardImageState } from '@/api/cards'
 import { blankParts, blankText, buildSubQuestions, normalizeText, type SubQuestion } from '@/lib/cardChoices'
 import { speak } from '@/lib/design'
 import { haptic } from '@/lib/native'
@@ -35,6 +36,8 @@ const emit = defineEmits<{
   override: [isCorrect: boolean]
   /** 「答えを見る」を押した（親のボタン表示の切替用） */
   revealed: []
+  /** 解説（詳細）の画像を差し替えた・元に戻した（親がカードの hasAnswerImage / iv を更新する） */
+  imageChanged: [state: CardImageState]
 }>()
 
 const it = computed(() => props.item)
@@ -49,6 +52,25 @@ const selfJudge = computed(() => subs.value === null)
 const picked = ref<Record<string, string>>({})
 
 const isMath = computed(() => it.value.kind === 'problem')
+
+/** 消去法: 違うと思う選択肢に一時的に取り消し線を付ける（小問ごと。解答すると消える。記録はしない） */
+const struck = ref<Set<string>>(new Set())
+const strikeKey = (s: SubQuestion, opt: string) => `${s.key}|${opt}`
+const isStruck = (s: SubQuestion, opt: string) => struck.value.has(strikeKey(s, opt))
+function toggleStrike(s: SubQuestion, opt: string) {
+  if (answered.value) return
+  const n = new Set(struck.value)
+  const k = strikeKey(s, opt)
+  if (n.has(k)) n.delete(k)
+  else n.add(k)
+  struck.value = n
+  haptic()
+}
+/** 解説（詳細）の画像の編集（生徒ごとの差し替え） */
+const editing = ref(false)
+function onImageSaved(state: CardImageState) {
+  emit('imageChanged', state)
+}
 const isBox = computed(() => it.value.kind === 'phrase' && !!subs.value)
 const isFill = computed(() => it.value.kind === 'example' && props.mode === 'fill' && !!subs.value)
 const isTranslate = computed(() => it.value.kind === 'example' && props.mode === 'translate' && !!subs.value)
@@ -93,6 +115,8 @@ function reset() {
   gaveUp.value = false
   showDetail.value = false
   picked.value = {}
+  struck.value = new Set()
+  editing.value = false
   emit('canSubmit', false)
 }
 watch(() => [it.value.id, props.mode], reset, { immediate: true })
@@ -104,6 +128,12 @@ watch(allPicked, (v) => emit('canSubmit', v))
 function pick(s: SubQuestion, opt: string) {
   if (answered.value) return
   picked.value = { ...picked.value, [s.key]: opt }
+  // 取り消し線を付けていた選択肢を選んだら線は消す
+  if (isStruck(s, opt)) {
+    const n = new Set(struck.value)
+    n.delete(strikeKey(s, opt))
+    struck.value = n
+  }
   haptic()
 }
 function isRight(s: SubQuestion, opt: string): boolean {
@@ -188,7 +218,10 @@ function longOptions(s: SubQuestion): boolean {
         <div v-for="s in subs" :key="s.key" class="cq-sub">
           <div class="cq-sub-head"><span v-if="s.label" class="cq-sub-lab dm">{{ s.label }}</span><span class="cq-sub-q">答えを選んでください</span></div>
           <div class="cq-opts" :class="{ one: longOptions(s) }">
-            <button v-for="o in s.options" :key="o" class="cq-opt dm" :class="optionClass(s, o)" :disabled="answered" @click="pick(s, o)">{{ o }}</button>
+            <div v-for="o in s.options" :key="o" class="cq-optw" :class="{ withx: !answered, struck: !answered && isStruck(s, o) }">
+              <button class="cq-opt dm" :class="optionClass(s, o)" :disabled="answered" @click="pick(s, o)">{{ o }}</button>
+              <button v-if="!answered" type="button" class="cq-x" :class="{ on: isStruck(s, o) }" :aria-label="isStruck(s, o) ? '取り消し線を消す' : '取り消し線を付ける（消去法）'" :title="isStruck(s, o) ? '取り消し線を消す' : '違うと思う選択肢に取り消し線（消去法）'" @click="toggleStrike(s, o)">✕</button>
+            </div>
           </div>
         </div>
         <p v-if="it.extra?.partial" class="cq-hint">※ 読み取れた小問だけ 4 択です。残りの小問は「詳細を表示」の解説で確認してください。</p>
@@ -218,7 +251,10 @@ function longOptions(s: SubQuestion): boolean {
           <span class="cq-sub-q" :class="{ dm: mode === 'en2ja' }" @click="mode === 'en2ja' && speak(s.prompt ?? '')">{{ s.prompt }}</span>
         </div>
         <div class="cq-opts" :class="{ one: longOptions(s) }">
-          <button v-for="o in s.options" :key="o" class="cq-opt" :class="optionClass(s, o)" :disabled="answered" @click="pick(s, o)">{{ o }}</button>
+          <div v-for="o in s.options" :key="o" class="cq-optw" :class="{ withx: !answered, struck: !answered && isStruck(s, o) }">
+              <button class="cq-opt" :class="optionClass(s, o)" :disabled="answered" @click="pick(s, o)">{{ o }}</button>
+              <button v-if="!answered" type="button" class="cq-x" :class="{ on: isStruck(s, o) }" :aria-label="isStruck(s, o) ? '取り消し線を消す' : '取り消し線を付ける（消去法）'" :title="isStruck(s, o) ? '取り消し線を消す' : '違うと思う選択肢に取り消し線（消去法）'" @click="toggleStrike(s, o)">✕</button>
+            </div>
         </div>
       </div>
       <div v-if="answered" class="cq-ansbox">
@@ -250,7 +286,10 @@ function longOptions(s: SubQuestion): boolean {
       <div v-for="s in subs" :key="s.key" class="cq-sub">
         <div v-if="s.label" class="cq-sub-head"><span class="cq-sub-lab dm">{{ s.label }}</span><span class="cq-sub-q">に入る語句</span></div>
         <div class="cq-opts" :class="{ one: longOptions(s) }">
-          <button v-for="o in s.options" :key="o" class="cq-opt dm" :class="optionClass(s, o)" :disabled="answered" @click="pick(s, o)">{{ o }}</button>
+          <div v-for="o in s.options" :key="o" class="cq-optw" :class="{ withx: !answered, struck: !answered && isStruck(s, o) }">
+              <button class="cq-opt dm" :class="optionClass(s, o)" :disabled="answered" @click="pick(s, o)">{{ o }}</button>
+              <button v-if="!answered" type="button" class="cq-x" :class="{ on: isStruck(s, o) }" :aria-label="isStruck(s, o) ? '取り消し線を消す' : '取り消し線を付ける（消去法）'" :title="isStruck(s, o) ? '取り消し線を消す' : '違うと思う選択肢に取り消し線（消去法）'" @click="toggleStrike(s, o)">✕</button>
+            </div>
         </div>
       </div>
       <AuthImage v-if="answered && it.hasAnswerImage" :src="cardsApi.imageUrl(it.id, 'answer', it.iv)" class="cq-img sm" alt="教材" />
@@ -267,7 +306,10 @@ function longOptions(s: SubQuestion): boolean {
       <div v-for="s in subs" :key="s.key" class="cq-sub">
         <div class="cq-sub-head"><span class="cq-sub-q">正しい和訳を選んでください</span></div>
         <div class="cq-opts one">
-          <button v-for="o in s.options" :key="o" class="cq-opt" :class="optionClass(s, o)" :disabled="answered" @click="pick(s, o)">{{ o }}</button>
+          <div v-for="o in s.options" :key="o" class="cq-optw" :class="{ withx: !answered, struck: !answered && isStruck(s, o) }">
+              <button class="cq-opt" :class="optionClass(s, o)" :disabled="answered" @click="pick(s, o)">{{ o }}</button>
+              <button v-if="!answered" type="button" class="cq-x" :class="{ on: isStruck(s, o) }" :aria-label="isStruck(s, o) ? '取り消し線を消す' : '取り消し線を付ける（消去法）'" :title="isStruck(s, o) ? '取り消し線を消す' : '違うと思う選択肢に取り消し線（消去法）'" @click="toggleStrike(s, o)">✕</button>
+            </div>
         </div>
       </div>
       <AuthImage v-if="answered && it.hasAnswerImage" :src="cardsApi.imageUrl(it.id, 'answer', it.iv)" class="cq-img sm" alt="教材" />
@@ -300,6 +342,11 @@ function longOptions(s: SubQuestion): boolean {
         </button>
         <button v-if="subs && !gaveUp" class="rv-judge" :title="isMath ? '読み取った答えが違っていたときなどに' : ''" @click="emit('override', !result.isCorrect)">{{ result.isCorrect ? '不正解にする' : '正解にする' }}</button>
       </div>
+      <!-- 解説（詳細）の画像の編集（生徒ごとの差し替え。教材のページから切り出す／写真から／トリミング） -->
+      <div class="cq-imgedit">
+        <button class="rv-judge" :title="it.hasAnswerImage ? '解説の画像を差し替える（教材のページから切り出し・写真・トリミング）' : '解説の画像を追加する'" @click="editing = true">{{ it.hasAnswerImage ? (isMath ? '解説の画像を編集' : '教材の画像を編集') : '解説の画像を追加' }}</button>
+        <span v-if="it.customImages?.includes('answer')" class="cq-custom">差し替え済み</span>
+      </div>
       <div v-if="isMath && subs" class="cq-ja2">
         正解: <template v-for="(s, i) in subs" :key="s.key"><span v-if="i" class="sep">　</span><span v-if="s.label" class="dm">{{ s.label }} </span><span class="dm" style="font-weight: 700">{{ s.answer }}</span></template>
       </div>
@@ -310,6 +357,12 @@ function longOptions(s: SubQuestion): boolean {
         <div v-for="(n, i) in notesJa" :key="'j' + i" class="ja">{{ n }}</div>
       </div>
     </div>
+
+    <Teleport to="body">
+      <Transition name="ui-modal">
+        <CardImageEditor v-if="editing" :item="it" kind="answer" @close="editing = false" @saved="onImageSaved" />
+      </Transition>
+    </Teleport>
 
     <!-- ============ 下部固定: ○／×（自己判定のときだけ） ============ -->
     <Teleport v-if="selfJudge" defer to="#qf-fixed">
@@ -538,6 +591,56 @@ function longOptions(s: SubQuestion): boolean {
 }
 .cq-opt:disabled {
   cursor: default;
+}
+/* 消去法の取り消し線ボタン（選択肢の右端。解答すると消える） */
+.cq-optw {
+  display: flex;
+  align-items: stretch;
+  min-width: 0;
+}
+.cq-optw .cq-opt {
+  flex: 1;
+  min-width: 0;
+}
+.cq-optw.withx .cq-opt {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+  border-right: none;
+}
+.cq-x {
+  flex-shrink: 0;
+  width: 36px;
+  border: 1.5px solid #e3e6ea;
+  border-radius: 0 12px 12px 0;
+  background: #fff;
+  color: #b4bac3;
+  font-size: 13px;
+  cursor: pointer;
+  font-family: inherit;
+}
+.cq-x.on {
+  color: #c0444f;
+  background: #fdeef0;
+}
+.cq-optw.struck .cq-opt {
+  text-decoration: line-through;
+  text-decoration-thickness: 2px;
+  text-decoration-color: #c0444f;
+  color: #9aa1ab;
+  background: #f6f7f9;
+}
+.cq-imgedit {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+}
+.cq-custom {
+  font-size: 11px;
+  color: #b7681a;
+  background: #fff4e5;
+  border-radius: 6px;
+  padding: 2px 7px;
 }
 .cq-detail {
   margin-top: 14px;

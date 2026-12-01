@@ -3,6 +3,7 @@ import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import HelpTip from '@/components/HelpTip.vue'
 import QuizResultModal from '@/components/QuizResultModal.vue'
+import QuizRetestDialog from '@/components/QuizRetestDialog.vue'
 import QuizStats from '@/components/QuizStats.vue'
 import QuizTable from '@/components/QuizTable.vue'
 import PdfPagePicker, { type SelectedPage } from '@/components/PdfPagePicker.vue'
@@ -86,6 +87,12 @@ function grade(q: QuizSummary) {
 }
 /** 結果を全画面ビューアで見る（生徒側と同じ画面。添削のやり直しは採点・添削画面から） */
 const resultId = ref<number | null>(null)
+/** 再テストの出題ダイアログ（採点・添削済みの小テストから） */
+const retestTarget = ref<QuizSummary | null>(null)
+async function onRetested() {
+  retestTarget.value = null
+  await load()
+}
 
 // ---------- 出題ウィザード ----------
 const wiz = reactive<{
@@ -345,7 +352,10 @@ function setDueIn(days: number) {
       <div v-else-if="!quizzes.length" class="hint" style="text-align: center">
         小テストはまだありません。「小テストを出題」から、PDF を紐づけた教材や英単語テストを選んで出題してください。
       </div>
-      <QuizTable v-else :quizzes="quizzes" role="tutor" @pdf="openPdf($event)" @grade="grade($event)" @result="resultId = $event.id" @edit="openWizard($event)" @remove="remove($event)" />
+      <QuizTable v-else :quizzes="quizzes" role="tutor" @pdf="openPdf($event)" @grade="grade($event)" @result="resultId = $event.id" @edit="openWizard($event)" @remove="remove($event)" @retest="retestTarget = $event" />
+      <Transition name="ui-modal">
+        <QuizRetestDialog v-if="retestTarget" :quiz="retestTarget" @close="retestTarget = null" @created="onRetested" />
+      </Transition>
       <Transition name="ui-modal">
         <QuizResultModal v-if="resultId !== null" :quiz-id="resultId" @close="resultId = null" />
       </Transition>

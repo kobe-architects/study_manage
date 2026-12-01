@@ -4,6 +4,7 @@ import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import AnnotationEditor from '@/components/AnnotationEditor.vue'
 import AuthImage from '@/components/AuthImage.vue'
 import PdfThumb from '@/components/PdfThumb.vue'
+import QuizRetestDialog from '@/components/QuizRetestDialog.vue'
 import { fetchBlobUrl, quizApi, rateColor } from '@/api/quiz'
 import { useAuthStore } from '@/stores/auth'
 import { useUiStore } from '@/stores/ui'
@@ -44,6 +45,12 @@ const scoreEntered = computed(() => scoreForm.score !== null && scoreForm.maxSco
 const scoreRate = computed(() => (scoreEntered.value ? Math.round((scoreForm.score! / scoreForm.maxScore!) * 100) : null))
 /** 完了時の採点未入力の警告モーダル */
 const warnOpen = ref(false)
+/** 再テストの出題ダイアログ（採点・添削済みのとき）。作成後は一覧へ */
+const retestOpen = ref(false)
+function onRetested() {
+  retestOpen.value = false
+  router.push({ name: listRoute })
+}
 const scoreInput = ref<HTMLInputElement | null>(null)
 function syncScoreForm() {
   const q = quiz.value
@@ -387,7 +394,7 @@ async function finish() {
     warnOpen.value = true
     return
   }
-  if (!(await appConfirm(`得点 ${scoreForm.score} / ${scoreForm.maxScore}点（${scoreRate.value}%）\n${isTutor ? '完了すると生徒に結果が表示されます。' : '完了すると結果・分析に反映されます（先生にも通知されます）。'}`, { title: '採点・添削を完了しますか？', okText: '完了する' }))) return
+  if (!(await appConfirm(`得点 ${scoreForm.score} / ${scoreForm.maxScore}点（${scoreRate.value}%）\n${isTutor ? '完了すると生徒に結果が表示されます。' : '完了すると結果・分析に反映されます。'}`, { title: '採点・添削を完了しますか？', okText: '完了する' }))) return
   try {
     await quizApi.finish(quiz.value.id)
     ui.notify('採点・添削を完了しました')
@@ -500,6 +507,9 @@ async function downloadResult() {
       </template>
     </div>
 
+    <Transition name="ui-modal">
+      <QuizRetestDialog v-if="retestOpen && quiz" :quiz="quiz" @close="retestOpen = false" @created="onRetested" />
+    </Transition>
     <!-- 右レール: ステータス・完了（固定）＋採点＋英単語の解答 -->
     <aside class="rail rail-r">
       <div class="card status-card">
@@ -530,6 +540,7 @@ async function downloadResult() {
           <button v-if="quiz.status !== 'graded'" class="btn primary" :disabled="quiz.status === 'assigned' || partial" :title="partial ? '全ページが提出されると完了できます' : undefined" @click="finish">採点・添削を完了</button>
           <div v-if="partial" class="partial-hint">分割提出中です。提出済みのページは先に添削・コメントできます。全ページが提出されると完了できます。</div>
           <button v-if="quiz.status === 'graded'" class="btn" @click="reopen">やり直す</button>
+          <button v-if="quiz.status === 'graded'" class="btn" title="同じ問題で新しい小テストを出題する（回答・添削は引き継がない）" @click="retestOpen = true">再テストを出題</button>
           <button v-if="quiz.status === 'graded'" class="btn" @click="downloadResult">採点・添削済みPDF</button>
           <button v-if="hasVocab" class="btn" @click="downloadAnswers">英単語 解答PDF</button>
         </div>

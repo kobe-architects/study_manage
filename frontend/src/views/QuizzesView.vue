@@ -7,6 +7,7 @@ import HelpTip from '@/components/HelpTip.vue'
 import QuizTable from '@/components/QuizTable.vue'
 import QuizPrintDialog from '@/components/QuizPrintDialog.vue'
 import QuizResultModal from '@/components/QuizResultModal.vue'
+import QuizRetestDialog from '@/components/QuizRetestDialog.vue'
 import QuizStats from '@/components/QuizStats.vue'
 import { quizApi } from '@/api/quiz'
 import { appConfirm } from '@/lib/dialog'
@@ -56,6 +57,12 @@ const { state, openPdf, openCapture, openResult, onSubmitted } = useQuizActions(
 function grade(q: QuizSummary) {
   router.push({ name: 'quiz-grade', params: { id: q.id } })
 }
+/** 自己出題した小テストの再テスト（同じ出題内容で新しい小テスト） */
+const retestTarget = ref<QuizSummary | null>(null)
+async function onRetested() {
+  retestTarget.value = null
+  await load()
+}
 /** 自己出題した小テストの削除 */
 async function remove(q: QuizSummary) {
   if (!(await appConfirm(`小テスト「${q.title}」を削除しますか？\n提出した回答・採点・添削も削除されます。`, { danger: true, okText: '削除' }))) return
@@ -101,7 +108,10 @@ async function remove(q: QuizSummary) {
       <div v-else-if="!quizzes.length" class="hint">
         小テストはまだありません。先生が出題すると、ここに問題 PDF のプレビューと回答の提出ボタンが表示されます。
       </div>
-      <QuizTable v-else :quizzes="quizzes" role="owner" @pdf="openPdf($event)" @capture="openCapture($event)" @result="openResult($event)" @grade="grade($event)" @remove="remove($event)" />
+      <QuizTable v-else :quizzes="quizzes" role="owner" @pdf="openPdf($event)" @capture="openCapture($event)" @result="openResult($event)" @grade="grade($event)" @remove="remove($event)" @retest="retestTarget = $event" />
+      <Transition name="ui-modal">
+        <QuizRetestDialog v-if="retestTarget" :quiz="retestTarget" @close="retestTarget = null" @created="onRetested" />
+      </Transition>
     </template>
 
     <template v-else>

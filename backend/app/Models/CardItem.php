@@ -28,6 +28,12 @@ class CardItem extends Model
         return $this->belongsTo(CardDeck::class, 'card_deck_id');
     }
 
+    /** 生徒ごとの画像の差し替え */
+    public function customImages(): HasMany
+    {
+        return $this->hasMany(CardItemImage::class, 'card_item_id');
+    }
+
     public function attempts(): HasMany
     {
         return $this->hasMany(CardAttempt::class);

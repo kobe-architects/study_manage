@@ -19,11 +19,11 @@ return new class extends Migration
             $table->timestamp('submitted_at')->nullable()->after('answer_uploaded_at');
         });
 
+        // 相関サブクエリで書く（join 付きの update は sqlite（テスト）で動かない）
         DB::table('quiz_pages')
-            ->join('quizzes', 'quizzes.id', '=', 'quiz_pages.quiz_id')
-            ->whereNotNull('quiz_pages.answer_path')
-            ->whereIn('quizzes.status', ['submitted', 'graded'])
-            ->update(['quiz_pages.submitted_at' => DB::raw('COALESCE(quizzes.submitted_at, quiz_pages.answer_uploaded_at, quizzes.updated_at)')]);
+            ->whereNotNull('answer_path')
+            ->whereIn('quiz_id', DB::table('quizzes')->whereIn('status', ['submitted', 'graded'])->select('id'))
+            ->update(['submitted_at' => DB::raw('(SELECT COALESCE(quizzes.submitted_at, quiz_pages.answer_uploaded_at, quizzes.updated_at) FROM quizzes WHERE quizzes.id = quiz_pages.quiz_id)')]);
     }
 
     public function down(): void

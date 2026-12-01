@@ -299,6 +299,15 @@ export const quizApi = {
   async reopen(quizId: number): Promise<void> {
     await client.post(`${p()}/quizzes/${quizId}/reopen`)
   },
+
+  /** 再テスト: 同じ出題内容で新しい小テストを作る（採点・添削済みのものから）。表紙はフロントで描いて送る（無ければ元の表紙） */
+  async retest(quizId: number, payload: { title: string | null; dueOn: string | null; note: string | null }, cover: Blob | null): Promise<number> {
+    const fd = new FormData()
+    fd.append('payload', JSON.stringify(payload))
+    if (cover) fd.append('cover', cover, 'cover.jpg')
+    const { data } = await client.post(`${p()}/quizzes/${quizId}/retest`, fd)
+    return data.data.id
+  },
 }
 
 /** 表示用ヘルパー */

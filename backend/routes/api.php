@@ -205,6 +205,7 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::put('/quizzes/{quiz}/score', [QuizController::class, 'score']);
         Route::post('/quizzes/{quiz}/finish', [QuizController::class, 'finish']);
         Route::post('/quizzes/{quiz}/reopen', [QuizController::class, 'reopen']);
+        Route::post('/quizzes/{quiz}/retest', [QuizController::class, 'retest']); // 再テスト（同じ出題内容で新しい小テスト。multipart）
 
         // ===== 英文法・語法 問題演習（スクランブル。問題は共通データ・回答履歴は生徒ごと。採点は画面側） =====
         Route::get('/grammar/books', [GrammarController::class, 'books']);
@@ -224,6 +225,9 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::get('/cards/decks/{deck}/checksheet', [CardController::class, 'checksheet']);
         Route::get('/cards/decks/{deck}/export', [CardController::class, 'export']); // 問題と解答の Excel 出力
         Route::get('/cards/items/{item}/image/{kind}', [CardController::class, 'image'])->where('kind', 'problem|answer');
+        Route::post('/cards/items/{item}/image/{kind}', [CardController::class, 'storeImage'])->where('kind', 'problem|answer'); // 画像の差し替え（生徒ごと）
+        Route::delete('/cards/items/{item}/image/{kind}', [CardController::class, 'destroyImage'])->where('kind', 'problem|answer'); // 差し替えを取り消して元の画像に戻す
+        Route::get('/cards/decks/{deck}/pdfs', [CardController::class, 'pdfs']); // 対応する教材の PDF（画像の切り出し元）
         Route::post('/cards/items/{item}/attempt', [CardController::class, 'attempt']);
         Route::put('/cards/attempts/{attempt}', [CardController::class, 'updateAttempt']);
 
@@ -363,6 +367,7 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::put('/quizzes/{quiz}/score', [QuizController::class, 'score']);
         Route::post('/quizzes/{quiz}/finish', [QuizController::class, 'finish']);
         Route::post('/quizzes/{quiz}/reopen', [QuizController::class, 'reopen']);
+        Route::post('/quizzes/{quiz}/retest', [QuizController::class, 'retest']); // 再テスト（同じ出題内容で新しい小テスト。multipart）
 
         // スクランブル英文法・語法のチェックシート（担当生徒の解答結果を ○△× で画面表示）
         Route::get('/grammar/books', [GrammarController::class, 'books']);

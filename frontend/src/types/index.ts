@@ -622,6 +622,10 @@ export interface QuizSummary {
   createdByName: string | null
   /** 生徒が自分で出題した小テスト（講師の採点・添削のほか、生徒自身でも採点・添削できる） */
   selfCreated: boolean
+  /** 再テスト: 元の小テストの id と前回の得点（元が削除されていれば null）。retestCount はこの小テストから作った再テストの数 */
+  retestOfId: number | null
+  retestPrev: { score: number; maxScore: number; rate: number } | null
+  retestCount: number
   overdue: boolean
 }
 
@@ -1137,6 +1141,8 @@ export interface CardItem {
   hasAnswerImage: boolean
   /** 画像の版（画像が差し替わったときにキャッシュを避ける） */
   iv?: string
+  /** 生徒が差し替えた画像の種類（problem / answer）。元の画像に戻せる */
+  customImages?: ('problem' | 'answer')[]
   stat: CardStat | null
 }
 

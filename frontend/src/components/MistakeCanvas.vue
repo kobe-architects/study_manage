@@ -14,6 +14,8 @@
  * - ペン / 消しゴム: Apple Pencil・マウスで書く。指は既定では移動（「指で書く」を ON にすると指でも書ける）
  *   パームリジェクション: Pencil が触れている間と離して 0.8 秒以内は指（手のひら）のタッチを無視する（親の installInkTouchGuard と併用）
  *   線を引いたまま少し止める（ホールド）と直線・円／楕円・長方形に整える（図形補正。lib/inkShapes.ts。「図形補正」で OFF にできる）
+ * - 長押し（指）／右クリック: 画像・文字の枠の上で長押しするとその枠のメニュー（トリミング・問題に・解答に・前面へ・背面へ・削除）。
+ *   スマホでは道具列の「削除」まで横スクロールしなくても画像を消せる（ユーザー指示 2026-12-01）
  * - 戻す / 進む: 道具の一番上。Ctrl+Z / Ctrl+Shift+Z（Ctrl+Y）
  * - 消しゴム: ピクセル消し（なぞった所だけ消す）／オブジェクト消し（触れた線をまるごと消す）を切り替えられる。
  *   消える範囲は小テストの添削と同じ赤い円で表示（画面上で一定の大きさ。拡大するほど細かく消せる。lib/inkErase.ts）
@@ -296,6 +298,7 @@ function onDown(e: PointerEvent) {
     if (touches.size === 2) {
       // 2 本目の指: 書きかけ・動かしかけは捨ててピンチにする
       cancelDrag()
+      clearLongPress()
       stage.value!.setPointerCapture(e.pointerId)
       const [a, b] = Array.from(touches.values())
       const r = stage.value!.getBoundingClientRect()
@@ -339,8 +342,10 @@ function onDown(e: PointerEvent) {
         return
       }
       const it = itemAt(p)
-      if (it) startMove(e, p, it)
-      else startPan(e)
+      if (it) {
+        startMove(e, p, it)
+        armLongPress(e, it)
+      } else startPan(e)
       return
     }
     stage.value!.setPointerCapture(e.pointerId)
@@ -365,6 +370,7 @@ function onDown(e: PointerEvent) {
   const it = id ? props.layout.items.find((x) => x.id === id) : undefined
   if (it && id) {
     startMove(e, p, it, !!handle)
+    if (!handle) armLongPress(e, it)
     return
   }
   selectedId.value = null
@@ -378,6 +384,7 @@ function onDown(e: PointerEvent) {
 
 function onMove(e: PointerEvent) {
   if (e.pointerType === 'touch' && touches.has(e.pointerId)) touches.set(e.pointerId, { x: e.clientX, y: e.clientY })
+  if (lp && lp.pointerId === e.pointerId && Math.hypot(e.clientX - lp.x, e.clientY - lp.y) > 8) clearLongPress()
   // 消しゴムの範囲はポインタ（ホバー中・消している最中とも）に追従して表示する。指で動かすだけのときは出さない
   if (tool.value === 'eraser' && !pinch && (e.pointerType !== 'touch' || fingerDraw.value)) hover.value = stageXY(e)
   if (pinch) {
@@ -449,6 +456,7 @@ function onMove(e: PointerEvent) {
 }
 
 function onUp(e: PointerEvent) {
+  if (lp?.pointerId === e.pointerId) clearLongPress()
   if (e.pointerType === 'pen') {
     penDown = false
     penUpAt = performance.now()
@@ -656,6 +664,105 @@ function imgStyle(it: MistakeLayoutItem) {
   return { left: `${(-c.x / c.w) * 100}%`, top: `${(-c.y / c.h) * 100}%`, width: `${100 / c.w}%`, height: `${100 / c.h}%` }
 }
 
+// ---- 長押し（指）／右クリックのメニュー: 枠に対する操作（スマホでは道具列の削除ボタンが遠いため。ユーザー指示 2026-12-01） ----
+const LP_MS = 550
+const ctxMenu = ref<{ id: string; x: number; y: number } | null>(null)
+let lp: { pointerId: number; x: number; y: number; timer: number } | null = null
+/** 指で枠を押さえたまま LP_MS 動かさなければ、その枠のメニューを開く（Pencil・マウスは対象外） */
+function armLongPress(e: PointerEvent, it: MistakeLayoutItem) {
+  clearLongPress()
+  if (e.pointerType !== 'touch') return
+  const pointerId = e.pointerId
+  const x = e.clientX
+  const y = e.clientY
+  lp = {
+    pointerId,
+    x,
+    y,
+    timer: window.setTimeout(() => {
+      lp = null
+      // 動かしている最中の判定を取り消してメニューを出す
+      if (drag?.pointerId === pointerId) {
+        drag = null
+        preview.value = null
+        panning.value = false
+        try {
+          stage.value?.releasePointerCapture(pointerId)
+        } catch {
+          /* 既に離されている */
+        }
+      }
+      haptic()
+      openCtxMenu(it, x, y)
+    }, LP_MS),
+  }
+}
+function clearLongPress() {
+  if (lp) window.clearTimeout(lp.timer)
+  lp = null
+}
+function openCtxMenu(it: MistakeLayoutItem, x: number, y: number) {
+  selectedId.value = it.id
+  const w = 190
+  const h = 44 * 6
+  ctxMenu.value = { id: it.id, x: Math.max(8, Math.min(x, window.innerWidth - w - 8)), y: Math.max(8, Math.min(y, window.innerHeight - h - 8)) }
+  window.setTimeout(() => {
+    document.addEventListener('pointerdown', onCtxDocDown, true)
+    window.addEventListener('keydown', onCtxKey)
+  })
+}
+function closeCtxMenu() {
+  ctxMenu.value = null
+  document.removeEventListener('pointerdown', onCtxDocDown, true)
+  window.removeEventListener('keydown', onCtxKey)
+}
+function onCtxDocDown(e: Event) {
+  if (!(e.target as HTMLElement).closest('.cm-pop')) closeCtxMenu()
+}
+function onCtxKey(e: KeyboardEvent) {
+  if (e.key === 'Escape') closeCtxMenu()
+}
+/** PC の右クリック: 枠の上ならその枠のメニュー */
+function onContextMenu(e: MouseEvent) {
+  const el = (e.target as HTMLElement).closest<HTMLElement>('[data-item]')
+  const id = el?.dataset.item
+  let it = id ? props.layout.items.find((x) => x.id === id) : undefined
+  if (!it) it = itemAt(toPage(e as unknown as PointerEvent))
+  if (it) openCtxMenu(it, e.clientX, e.clientY)
+}
+const ctxItem = computed(() => (ctxMenu.value ? props.layout.items.find((x) => x.id === ctxMenu.value!.id) ?? null : null))
+type CtxKey = 'crop' | 'problem' | 'answer' | 'replace' | 'front' | 'back' | 'delete'
+const ctxActions = computed<{ key: CtxKey; label: string; danger?: boolean }[]>(() => {
+  const it = ctxItem.value
+  if (!it) return []
+  const list: { key: CtxKey; label: string; danger?: boolean }[] = []
+  if (it.type === 'image' && it.imageId) {
+    list.push({ key: 'crop', label: 'トリミング' })
+    if (it.role === 'problem') list.push({ key: 'replace', label: '問題の写真を差し替え' })
+    else {
+      list.push({ key: 'problem', label: '問題の写真にする' })
+      if (!it.role) list.push({ key: 'answer', label: '解答の画像にする' })
+    }
+  }
+  list.push({ key: 'front', label: '前面へ' }, { key: 'back', label: '背面へ' })
+  if (!(it.type === 'image' && it.role === 'problem')) list.push({ key: 'delete', label: it.type === 'text' ? '文字の枠を削除' : '画像を削除', danger: true })
+  return list
+})
+function ctxAction(key: CtxKey) {
+  const it = ctxItem.value
+  closeCtxMenu()
+  if (!it) return
+  selectedId.value = it.id
+  if (key === 'crop') cropping.value = it
+  else if (key === 'problem' && it.imageId) emit('makeProblem', it.imageId)
+  else if (key === 'answer' && it.imageId) emit('makeAnswer', it.imageId)
+  else if (key === 'replace') emit('requestProblem')
+  else if (key === 'front' || key === 'back') {
+    const rest = props.layout.items.filter((x) => x.id !== it.id)
+    commit({ items: key === 'front' ? [...rest, it] : [it, ...rest], ink: props.layout.ink })
+  } else if (key === 'delete') deleteSelected()
+}
+
 function deleteSelected() {
   const it = selected.value
   if (!it || !canDelete.value) return
@@ -717,6 +824,8 @@ onBeforeUnmount(() => {
   ro?.disconnect()
   window.removeEventListener('resize', measure)
   window.removeEventListener('keydown', onKey)
+  clearLongPress()
+  closeCtxMenu()
 })
 </script>
 
@@ -835,7 +944,7 @@ onBeforeUnmount(() => {
       @pointerup="onUp"
       @pointercancel="onUp"
       @pointerleave="hover = null"
-      @contextmenu.prevent
+      @contextmenu.prevent="onContextMenu"
     >
       <!-- 方眼の下敷き（SVG のパターン。画面に固定） -->
       <svg class="grid" aria-hidden="true">
@@ -903,6 +1012,14 @@ onBeforeUnmount(() => {
         :style="{ left: hover.x - ERASE_PX + 'px', top: hover.y - ERASE_PX + 'px', width: ERASE_PX * 2 + 'px', height: ERASE_PX * 2 + 'px' }"
       ></div>
       <ImageCropper v-if="cropping" :src="urls[cropping.imageId ?? 0]" :crop="cropping.crop ?? null" @done="applyCrop" @cancel="cropping = null" />
+      <!-- 長押し／右クリックのメニュー（枠に対する操作。body 直下に出す） -->
+      <Teleport to="body">
+        <Transition name="cm">
+          <div v-if="ctxMenu && ctxActions.length" class="cm-pop" role="menu" :style="{ top: ctxMenu.y + 'px', left: ctxMenu.x + 'px' }" @pointerdown.stop @contextmenu.prevent>
+            <button v-for="(a, i) in ctxActions" :key="a.key" type="button" class="cm-item" :class="{ danger: a.danger }" :style="{ '--i': i }" role="menuitem" :disabled="busy && (a.key === 'problem' || a.key === 'answer' || a.key === 'replace')" @click="ctxAction(a.key)">{{ a.label }}</button>
+          </div>
+        </Transition>
+      </Teleport>
       <!-- ロック（拡縮・移動を止める）。文字は出さず南京錠だけ -->
       <button
         class="lock"
@@ -920,6 +1037,66 @@ onBeforeUnmount(() => {
     </div>
   </div>
 </template>
+
+<style>
+/* 長押し／右クリックのメニュー（body 直下に出すためグローバル） */
+.cm-pop {
+  position: fixed;
+  z-index: 1300;
+  min-width: 170px;
+  padding: 6px;
+  border-radius: 14px;
+  background: #fff;
+  border: 1px solid #e3e6ea;
+  box-shadow: 0 14px 36px rgba(15, 20, 30, 0.22);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  transform-origin: top left;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.cm-item {
+  display: block;
+  width: 100%;
+  padding: 11px 14px;
+  border: none;
+  border-radius: 9px;
+  background: transparent;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+  white-space: nowrap;
+  font-family: inherit;
+}
+.cm-item:active {
+  background: #f1f2f4;
+}
+.cm-item:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.cm-item.danger {
+  color: #c0444f;
+}
+.cm-enter-active {
+  animation: cmPop 0.26s cubic-bezier(0.34, 1.4, 0.64, 1);
+}
+.cm-leave-active {
+  transition: opacity 0.1s ease;
+}
+.cm-leave-to {
+  opacity: 0;
+}
+@keyframes cmPop {
+  from {
+    opacity: 0;
+    transform: scale(0.7);
+  }
+}
+</style>
 
 <style scoped>
 .mc {

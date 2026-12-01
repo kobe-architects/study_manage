@@ -254,11 +254,12 @@ class QuizController extends Controller
     public function index(Request $request): JsonResponse
     {
         $userId = $this->targetUserId($request);
-        $quizzes = Quiz::with(['creator:id,name', 'book:id,title,subject_id', 'book.subject:id,name,sort_order,color_vivid'])
+        $quizzes = Quiz::with(['creator:id,name', 'book:id,title,subject_id', 'book.subject:id,name,sort_order,color_vivid', 'retestOf:id,score,max_score,status'])
             ->withCount([
                 'pages',
                 'pages as answered_count' => fn ($q) => $q->whereNotNull('answer_path'),
                 'pages as submitted_count' => fn ($q) => $q->whereNotNull('submitted_at'),
+                'retests',
             ])
             ->where('user_id', $userId)
             ->orderByDesc('id')
@@ -274,11 +275,12 @@ class QuizController extends Controller
     public function show(Request $request, Quiz $quiz): JsonResponse
     {
         $this->authorizeQuiz($request, $quiz);
-        $quiz->load(['creator:id,name', 'book:id,title,subject_id', 'book.subject:id,name,sort_order,color_vivid', 'pages.pdf:id,title,resource_book_id,page_count,page_links', 'pages.refPdf:id,title,page_count', 'pages.item']);
+        $quiz->load(['creator:id,name', 'book:id,title,subject_id', 'book.subject:id,name,sort_order,color_vivid', 'pages.pdf:id,title,resource_book_id,page_count,page_links', 'pages.refPdf:id,title,page_count', 'pages.item', 'retestOf:id,score,max_score,status']);
         $quiz->loadCount([
             'pages',
             'pages as answered_count' => fn ($q) => $q->whereNotNull('answer_path'),
             'pages as submitted_count' => fn ($q) => $q->whereNotNull('submitted_at'),
+            'retests',
         ]);
 
         $data = $this->summary($quiz, $this->scoreSums([$quiz->id])->get($quiz->id), Carbon::today());
@@ -321,18 +323,15 @@ class QuizController extends Controller
         $this->saveStamps($quiz, $request);
         $this->generatePdf($quiz);
 
-        // LINE 通知（複数教材をまとめて出題した場合は最初のパートのみ）。講師の出題は生徒へ、生徒の自己出題は講師へ
+        // LINE 通知（複数教材をまとめて出題した場合は最初のパートのみ）。講師の出題は生徒へ。
+        // 生徒の自己出題は通知しない（ユーザー指示 2026-12-01: 自己出題の出題・提出・完了は講師へ通知しない）
         $gk = $data['groupKey'] ?? null;
-        if ($gk === null || ! Quiz::where('group_key', $gk)->where('id', '<', $quiz->id)->exists()) {
-            if ($request->user()->isTutor()) {
-                LineNotify::push(
-                    $quiz->user,
-                    "小テストが出題されました。\n「{$quiz->title}」"
-                    .($quiz->due_on ? '（期限 '.$quiz->due_on->toDateString().'）' : ''),
-                );
-            } else {
-                $this->notifyTutors($quiz->user, "{$this->studentName($quiz->user_id)}さんが小テスト「{$quiz->title}」を自分で出題しました。\n提出されたら採点・添削できます（生徒自身でも採点・添削できます）。");
-            }
+        if ($request->user()->isTutor() && ($gk === null || ! Quiz::where('group_key', $gk)->where('id', '<', $quiz->id)->exists())) {
+            LineNotify::push(
+                $quiz->user,
+                "小テストが出題されました。\n「{$quiz->title}」"
+                .($quiz->due_on ? '（期限 '.$quiz->due_on->toDateString().'）' : ''),
+            );
         }
 
         return response()->json(['data' => ['id' => $quiz->id]], 201);
@@ -642,8 +641,10 @@ class QuizController extends Controller
             $message = "{$studentName}さんが小テスト「{$quiz->title}」（{$part}）を提出しました。\n".$noteLine.'採点・添削をお願いします。';
         }
         if ($quiz->created_by === $quiz->user_id) {
-            // 自己出題: 出題者は生徒自身なので、担当の講師たちへ
-            $this->notifyTutors($quiz->user, $message);
+            // 自己出題は通知しない（ユーザー指示 2026-12-01）。ただし「先生への一言」を書いたときだけは、先生あての言葉なので担当の講師たちへ送る
+            if ($note !== null) {
+                $this->notifyTutors($quiz->user, $message);
+            }
         } else {
             LineNotify::push($quiz->creator, $message);
         }
@@ -737,18 +738,116 @@ class QuizController extends Controller
         // 講師が完了した採点で自己採点を上書きする（生徒が自分で添削して完了したときは「自己採点」のまま）
         $quiz->update(['status' => Quiz::STATUS_GRADED, 'graded_at' => now(), 'self_graded' => ! $request->user()->isTutor()]);
 
-        // LINE 通知（連携時のみ）。講師が完了すれば生徒へ、生徒が自分で完了すれば講師たちへ
+        // LINE 通知（連携時のみ）。講師が完了すれば生徒へ。生徒が自分で完了したとき（自己出題）は通知しない（ユーザー指示 2026-12-01）
         $scoreText = "（{$quiz->score} / {$quiz->max_score}点）";
         if ($request->user()->isTutor()) {
             LineNotify::push(
                 $quiz->user,
                 "小テスト「{$quiz->title}」の採点・添削が完了しました{$scoreText}。\n結果を確認しましょう。",
             );
-        } else {
-            $this->notifyTutors($quiz->user, "{$this->studentName($quiz->user_id)}さんが小テスト「{$quiz->title}」を自分で採点・添削して完了しました{$scoreText}。");
         }
 
         return response()->json(['data' => ['id' => $quiz->id, 'status' => $quiz->status]]);
+    }
+
+    /**
+     * 再テスト: 採点・添削済みの小テストと同じ出題内容（ページ・英単語テストの問題用紙・目安時間のスタンプ）で新しい小テストを作る。
+     * 回答・添削・得点は引き継がず、retest_of_id で元の小テストにつなぐ（一覧に「再テスト」と前回の得点を表示）。
+     * 表紙はフロントが新しい題名で描いて送る（無ければ元の表紙をそのまま使う）。講師の再テストは生徒へ LINE 通知、生徒の自己出題の再テストは通知しない。
+     * multipart（payload JSON + cover）。
+     */
+    public function retest(Request $request, Quiz $quiz): JsonResponse
+    {
+        $this->authorizeManage($request, $quiz);
+        abort_unless($quiz->status === Quiz::STATUS_GRADED, 422, '再テストは採点・添削済みの小テストから作成できます。');
+        $raw = $request->input('payload');
+        $input = is_string($raw) ? json_decode($raw, true) : ($raw ?? []);
+        abort_if(! is_array($input), 422, '入力データが不正です。');
+        $v = Validator::make($input, [
+            'title' => ['nullable', 'string', 'max:255'],
+            'note' => ['nullable', 'string', 'max:2000'],
+            'dueOn' => ['nullable', 'date'],
+        ])->validate();
+        $title = trim((string) ($v['title'] ?? '')) ?: $this->retestTitle($quiz->title);
+        $disk = Storage::disk('local');
+
+        $new = DB::transaction(function () use ($request, $quiz, $v, $title, $disk) {
+            $new = Quiz::create([
+                'user_id' => $quiz->user_id,
+                'created_by' => $request->user()->id,
+                'group_key' => null,
+                'retest_of_id' => $quiz->id,
+                'resource_book_id' => $quiz->resource_book_id,
+                'title' => $title,
+                'note' => array_key_exists('note', $v) ? $v['note'] : $quiz->note,
+                'due_on' => $v['dueOn'] ?? null,
+                'max_score_per_page' => $quiz->max_score_per_page,
+            ]);
+            foreach ($quiz->pages as $p) {
+                $page = $new->pages()->create([
+                    'page_no' => $p->page_no,
+                    'kind' => $p->kind,
+                    'resource_book_pdf_id' => $p->resource_book_pdf_id,
+                    'pdf_page' => $p->pdf_page,
+                    'resource_book_item_id' => $p->resource_book_item_id,
+                    'guide_minutes' => $p->guide_minutes,
+                    'label' => $p->label,
+                    'vocab_spec' => $p->vocab_spec,
+                    'vocab_words' => $p->vocab_words,
+                    'ref_pdf_id' => $p->ref_pdf_id,
+                    'ref_page' => $p->ref_page,
+                    'max_score' => $p->max_score,
+                ]);
+                if ($p->isVocab()) {
+                    // 英単語テストの問題用紙・解答用紙の画像をコピー
+                    $payload = [];
+                    foreach (['render_path' => '/vocab/p'.$page->page_no.'.jpg', 'answer_render_path' => '/vocab/p'.$page->page_no.'-answer.jpg'] as $col => $suffix) {
+                        if ($p->{$col} !== null && $disk->exists($p->{$col})) {
+                            $disk->copy($p->{$col}, $new->dir().$suffix);
+                            $payload[$col] = $new->dir().$suffix;
+                        }
+                    }
+                    if ($payload !== []) {
+                        $page->update($payload);
+                    }
+                }
+            }
+
+            return $new;
+        });
+
+        // 目安時間のスタンプと表紙（表紙はフロントが題名で描き直して送る。無ければ元のものをそのまま）
+        foreach ($disk->files($quiz->dir().'/stamps') as $f) {
+            $disk->copy($f, $new->dir().'/stamps/'.basename($f));
+        }
+        if ($request->hasFile('cover')) {
+            $this->saveCover($new, $request);
+        } elseif ($disk->exists($quiz->dir().'/cover.jpg')) {
+            $disk->copy($quiz->dir().'/cover.jpg', $new->dir().'/cover.jpg');
+        }
+        $this->generatePdf($new);
+
+        if ($request->user()->isTutor()) {
+            LineNotify::push(
+                $new->user,
+                "小テストの再テストが出題されました。\n「{$new->title}」"
+                .($new->due_on ? '（期限 '.$new->due_on->toDateString().'）' : ''),
+            );
+        }
+
+        return response()->json(['data' => ['id' => $new->id]], 201);
+    }
+
+    /** 再テストの題名: 「○○」→「○○（再テスト）」→「○○（再テスト2）」… */
+    private function retestTitle(string $title): string
+    {
+        if (preg_match('/^(.*?)（再テスト(\d*)）$/u', $title, $m)) {
+            $n = $m[2] === '' ? 2 : ((int) $m[2]) + 1;
+
+            return $m[1].'（再テスト'.$n.'）';
+        }
+
+        return mb_substr($title, 0, 240).'（再テスト）';
     }
 
     /** 添削のやり直し（graded → submitted） */
@@ -1291,6 +1390,12 @@ class QuizController extends Controller
             'createdByName' => $q->creator?->name,
             // 生徒が自分で出題した小テスト（講師の採点・添削のほか、生徒自身でも採点・添削できる）
             'selfCreated' => $q->created_by !== null && $q->created_by === $q->user_id,
+            // 再テスト: 元の小テストと前回の得点（元が削除されていれば null）。retestCount はこの小テストから作った再テストの数
+            'retestOfId' => $q->retest_of_id,
+            'retestPrev' => $q->retestOf && $q->retestOf->status === Quiz::STATUS_GRADED && $q->retestOf->score !== null && $q->retestOf->max_score
+                ? ['score' => $q->retestOf->score, 'maxScore' => $q->retestOf->max_score, 'rate' => (int) round($q->retestOf->score / $q->retestOf->max_score * 100)]
+                : null,
+            'retestCount' => (int) ($q->retests_count ?? 0),
             'overdue' => in_array($q->status, [Quiz::STATUS_ASSIGNED, Quiz::STATUS_PARTIAL], true) && $q->due_on !== null && $q->due_on->lt($today),
         ];
     }

@@ -317,6 +317,15 @@ const revealed = ref(false)
 const selected = ref<number | null>(null)
 const inputVal = ref('')
 const choicesShown = ref(false) // 4択の段階表示
+/** 消去法: 違うと思う選択肢に一時的に取り消し線を付ける（次の問題で消える。記録はしない） */
+const struck = ref<Set<number>>(new Set())
+function toggleStrike(i: number) {
+  if (revealed.value) return
+  const n = new Set(struck.value)
+  if (n.has(i)) n.delete(i)
+  else n.add(i)
+  struck.value = n
+}
 const explainOpen = ref(false) // 「解説」モーダル
 
 function primeDisplay() {
@@ -327,6 +336,7 @@ function primeDisplay() {
   selected.value = ans?.selected ?? null
   inputVal.value = ans?.input ?? ''
   choicesShown.value = !!ans // 回答済みなら選択肢を復元表示
+  struck.value = new Set()
   explainOpen.value = false
   if (!ans && displayed.value) speak(displayed.value.vocab.word)
   if (!ans) timer.start()
@@ -968,21 +978,24 @@ function toggleSec(id: number) {
           <template v-if="quizType === 'choice'">
             <button v-if="!choicesShown" class="reveal-btn" @click="choicesShown = true">選択肢を表示</button>
             <div v-else style="display: flex; flex-direction: column; gap: 8px">
-              <button
-                v-for="(c, i) in displayed.choices"
-                :key="i"
-                class="choice"
-                :style="{
-                  border: '1.5px solid ' + (revealed ? (c.isCorrect ? '#9ed4b3' : i === selected ? '#f0b8be' : '#e3e6ea') : '#e3e6ea'),
-                  background: revealed ? (c.isCorrect ? '#eaf7ef' : i === selected ? '#fdeef0' : '#fff') : '#fff',
-                  color: revealed && !c.isCorrect && i !== selected ? '#6b7280' : '#1c2024',
-                }"
-                @click="answerChoice(i)"
-              >
-                <span class="dm" style="font-weight: 700; color: #9aa1ab">{{ 'ABCD'[i] }}</span>
-                <span style="flex: 1">{{ c.meaning }}</span>
-                <span style="font-weight: 700">{{ revealed ? (c.isCorrect ? '○' : i === selected ? '×' : '') : '' }}</span>
-              </button>
+              <div v-for="(c, i) in displayed.choices" :key="i" class="choice-row" :class="{ withx: !revealed }">
+                <button
+                  class="choice"
+                  :class="{ struck: !revealed && struck.has(i) }"
+                  :style="{
+                    border: '1.5px solid ' + (revealed ? (c.isCorrect ? '#9ed4b3' : i === selected ? '#f0b8be' : '#e3e6ea') : '#e3e6ea'),
+                    background: revealed ? (c.isCorrect ? '#eaf7ef' : i === selected ? '#fdeef0' : '#fff') : !revealed && struck.has(i) ? '#f6f7f9' : '#fff',
+                    color: (revealed && !c.isCorrect && i !== selected) || (!revealed && struck.has(i)) ? '#9aa1ab' : '#1c2024',
+                  }"
+                  @click="answerChoice(i)"
+                >
+                  <span class="dm" style="font-weight: 700; color: #9aa1ab">{{ 'ABCD'[i] }}</span>
+                  <span class="choice-text" style="flex: 1">{{ c.meaning }}</span>
+                  <span style="font-weight: 700">{{ revealed ? (c.isCorrect ? '○' : i === selected ? '×' : '') : '' }}</span>
+                </button>
+                <!-- 消去法: 違うと思う選択肢に取り消し線（解答するまでの一時的な印） -->
+                <button v-if="!revealed" type="button" class="choice-x" :class="{ on: struck.has(i) }" :aria-label="struck.has(i) ? '取り消し線を消す' : '取り消し線を付ける（消去法）'" @click="toggleStrike(i)">✕</button>
+              </div>
             </div>
           </template>
         </template>
@@ -1354,6 +1367,39 @@ button.vstat.due:disabled .due-go {
   font-weight: 500;
   cursor: pointer;
   text-align: left;
+}
+.choice-row {
+  display: flex;
+  align-items: stretch;
+  min-width: 0;
+}
+.choice-row .choice {
+  flex: 1;
+  min-width: 0;
+}
+.choice-row.withx .choice {
+  border-top-right-radius: 0 !important;
+  border-bottom-right-radius: 0 !important;
+  border-right: none !important;
+}
+.choice-x {
+  flex-shrink: 0;
+  width: 40px;
+  border: 1.5px solid #e3e6ea;
+  border-radius: 0 12px 12px 0;
+  background: #fff;
+  color: #b4bac3;
+  font-size: 13px;
+  cursor: pointer;
+}
+.choice-x.on {
+  color: #c0444f;
+  background: #fdeef0;
+}
+.choice.struck .choice-text {
+  text-decoration: line-through;
+  text-decoration-thickness: 2px;
+  text-decoration-color: #c0444f;
 }
 .dont-know {
   width: 100%;

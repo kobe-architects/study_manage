@@ -13,6 +13,7 @@ use Illuminate\Support\Facades\Storage;
  *   分割提出中は提出済みのページ（quiz_pages.submitted_at）だけ講師が採点・添削できる。全ページが提出されるまで submitted にはならない。
  * self_graded: 生徒が提出時に自己採点（得点・満点を入力）して graded になったもの。講師が採点・添削を完了すると false に戻る。
  * submit_note: 提出時の生徒からの一言（任意。講師への LINE 通知に含める）
+ * retest_of_id: 再テストの元になった小テスト（同じ出題内容で作り直したもの。回答・添削は引き継がない）
  */
 class Quiz extends Model
 {
@@ -25,7 +26,7 @@ class Quiz extends Model
     public const STATUS_GRADED = 'graded';
 
     protected $fillable = [
-        'user_id', 'created_by', 'group_key', 'resource_book_id', 'title', 'note', 'due_on',
+        'user_id', 'created_by', 'group_key', 'retest_of_id', 'resource_book_id', 'title', 'note', 'due_on',
         'max_score_per_page', 'score', 'max_score', 'self_graded', 'submit_note', 'file_path', 'status', 'submitted_at', 'graded_at',
     ];
 
@@ -65,6 +66,18 @@ class Quiz extends Model
     public function pages(): HasMany
     {
         return $this->hasMany(QuizPage::class)->orderBy('page_no');
+    }
+
+    /** 再テストの元になった小テスト */
+    public function retestOf(): BelongsTo
+    {
+        return $this->belongsTo(Quiz::class, 'retest_of_id');
+    }
+
+    /** この小テストから作った再テスト */
+    public function retests(): HasMany
+    {
+        return $this->hasMany(Quiz::class, 'retest_of_id');
     }
 
     /** 小テスト用ディレクトリ（local ディスク相対） */

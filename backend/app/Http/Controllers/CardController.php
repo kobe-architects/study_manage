@@ -5,14 +5,18 @@ namespace App\Http\Controllers;
 use App\Models\CardAttempt;
 use App\Models\CardDeck;
 use App\Models\CardItem;
+use App\Models\CardItemImage;
 use App\Models\MistakeNote;
 use App\Models\QuizSession;
+use App\Models\ResourceBook;
 use App\Models\ReviewState;
 use App\Services\ReviewService;
+use App\Support\ImageTools;
 use App\Support\StudyExcel;
 use App\Support\StudyRecordMarks;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Storage;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
@@ -20,6 +24,7 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
  * 学習カード（鉄緑会 英文法の「覚える表現」「例文」、合格る確率・合格る計算の問題）。
  * カードは全ユーザー共通のデータ（php artisan cards:import で登録）。回答履歴と復習状態だけ生徒ごと。
  * 採点は画面側（4 択の照合・自己判定）で行い、結果だけを記録する。生徒（owner）専用。
+ * 画像（問題・解説）は生徒ごとに差し替えられる（card_item_images。元のカードの画像より優先）。
  */
 class CardController extends Controller
 {
@@ -84,19 +89,82 @@ class CardController extends Controller
         $stats = $this->stats($userId, $items->pluck('id')->all());
         // このカードから作った間違いノートのページ（解答後の「間違いノートを作成／開く」用）
         $notes = MistakeNote::where('user_id', $userId)->whereIn('card_item_id', $items->pluck('id'))->pluck('id', 'card_item_id');
+        // 生徒が差し替えた画像（カードの元の画像より優先）
+        $custom = CardItemImage::where('user_id', $userId)->whereIn('card_item_id', $items->pluck('id'))->get()->groupBy('card_item_id');
 
-        return response()->json(['data' => $items->map(fn (CardItem $i) => $this->format($i, $stats[$i->id] ?? null, $notes[$i->id] ?? null))->values()]);
+        return response()->json(['data' => $items->map(fn (CardItem $i) => $this->format($i, $stats[$i->id] ?? null, $notes[$i->id] ?? null, $custom->get($i->id)))->values()]);
     }
 
-    /** 問題・解答の画像（PDF から切り出した JPEG。storage/app/private/cards/ 以下） */
-    public function image(CardItem $item, string $kind): BinaryFileResponse
+    /**
+     * 束に対応する個別学習データの教材（resource_book_title で照合）に紐づく PDF の一覧。
+     * 「詳細解説の画像を編集」で教材のページから切り出すときの元になる。
+     */
+    public function pdfs(Request $request, CardDeck $deck): JsonResponse
     {
+        $book = $deck->resource_book_title
+            ? ResourceBook::with('pdfs')->where('user_id', $request->user()->id)->where('title', $deck->resource_book_title)->first()
+            : null;
+        $pdfs = $book ? $book->pdfs->map(fn ($p) => ['id' => $p->id, 'title' => $p->title, 'pageCount' => (int) $p->page_count])->values() : collect();
+
+        return response()->json(['data' => ['bookId' => $book?->id, 'pdfs' => $pdfs]]);
+    }
+
+    /** 問題・解答の画像（PDF から切り出した JPEG。storage/app/private/cards/ 以下）。生徒が差し替えた画像があればそちら */
+    public function image(Request $request, CardItem $item, string $kind): BinaryFileResponse
+    {
+        $custom = CardItemImage::where('user_id', $request->user()->id)->where('card_item_id', $item->id)->where('kind', $kind)->first();
+        if ($custom !== null) {
+            $path = Storage::disk('local')->path($custom->path);
+            abort_unless(is_file($path), 404);
+
+            return response()->file($path, ['Content-Type' => 'image/jpeg', 'Cache-Control' => 'private, max-age=86400']);
+        }
         $col = ['problem' => 'problem_image', 'answer' => 'answer_image'][$kind] ?? null;
         abort_unless($col !== null && $item->{$col}, 404);
         $path = storage_path('app/private/cards/'.$item->{$col});
         abort_unless(is_file($path), 404);
 
         return response()->file($path, ['Content-Type' => 'image/jpeg', 'Cache-Control' => 'private, max-age=86400']);
+    }
+
+    /**
+     * 画像の差し替え（生徒ごと）。multipart の image（JPEG/PNG）を長辺 2000px の JPEG にそろえて保存し、
+     * card_item_images に登録する（同じカード・種類は上書き）。元のカードの画像は変えない（cards:import でも消えない）。
+     */
+    public function storeImage(Request $request, CardItem $item, string $kind): JsonResponse
+    {
+        abort_unless(in_array($kind, CardItemImage::KINDS, true), 404);
+        $request->validate(['image' => ['required', 'file', 'mimes:jpg,jpeg,png,webp,heic', 'max:8192']]);
+        $userId = $request->user()->id;
+        $rel = "cards/custom/{$userId}/{$item->id}_{$kind}.jpg";
+        try {
+            $bytes = ImageTools::normalizeJpeg((string) file_get_contents($request->file('image')->getRealPath()), 2000, 88);
+        } catch (\RuntimeException) {
+            abort(422, '画像として読み込めませんでした。');
+        }
+        Storage::disk('local')->put($rel, $bytes);
+        $row = CardItemImage::updateOrCreate(['user_id' => $userId, 'card_item_id' => $item->id, 'kind' => $kind], ['path' => $rel]);
+        $row->touch();
+
+        return response()->json(['data' => $this->imageState($item, $userId)]);
+    }
+
+    /** 差し替えを取り消して元のカードの画像に戻す */
+    public function destroyImage(Request $request, CardItem $item, string $kind): JsonResponse
+    {
+        $userId = $request->user()->id;
+        CardItemImage::where('user_id', $userId)->where('card_item_id', $item->id)->where('kind', $kind)->get()->each->delete();
+
+        return response()->json(['data' => $this->imageState($item, $userId)]);
+    }
+
+    /** カードの画像の有無・版・差し替えの有無（画面のカードを更新する） */
+    private function imageState(CardItem $item, int $userId): array
+    {
+        $custom = CardItemImage::where('user_id', $userId)->where('card_item_id', $item->id)->get();
+        $f = $this->format($item, null, null, $custom);
+
+        return ['hasProblemImage' => $f['hasProblemImage'], 'hasAnswerImage' => $f['hasAnswerImage'], 'iv' => $f['iv'], 'customImages' => $f['customImages']];
     }
 
     /** 回答を記録する（復習状態も進める） */
@@ -249,8 +317,13 @@ class CardController extends Controller
         return $out;
     }
 
-    private function format(CardItem $i, ?array $stat, ?int $noteId = null): array
+    /** @param  \Illuminate\Support\Collection<int, CardItemImage>|null  $custom  生徒が差し替えた画像（kind ごと） */
+    private function format(CardItem $i, ?array $stat, ?int $noteId = null, $custom = null): array
     {
+        $cp = $custom?->firstWhere('kind', 'problem');
+        $ca = $custom?->firstWhere('kind', 'answer');
+        $ver = fn (?CardItemImage $c, ?string $orig) => $c ? $c->path.'@'.$c->updated_at?->timestamp : ($orig ?? '');
+
         return [
             'id' => $i->id,
             'noteId' => $noteId, // このカードから作った間違いノートのページ（無ければ null）
@@ -265,9 +338,11 @@ class CardController extends Controller
             'extra' => $i->extra ?: null,
             'page' => $i->page,
             'bookPage' => $i->book_page,
-            'hasProblemImage' => $i->problem_image !== null,
-            'hasAnswerImage' => $i->answer_image !== null,
-            'iv' => substr(md5(($i->problem_image ?? '').'|'.($i->answer_image ?? '')), 0, 6),
+            'hasProblemImage' => $cp !== null || $i->problem_image !== null,
+            'hasAnswerImage' => $ca !== null || $i->answer_image !== null,
+            'iv' => substr(md5($ver($cp, $i->problem_image).'|'.$ver($ca, $i->answer_image)), 0, 8),
+            // 生徒が差し替えた画像の種類（problem / answer）。「元に戻す」の表示用
+            'customImages' => array_keys(array_filter(['problem' => $cp !== null, 'answer' => $ca !== null])),
             'stat' => $stat,
         ];
     }

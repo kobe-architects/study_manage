@@ -2,6 +2,20 @@ import client from '@/api/client'
 import type { SheetMarks } from '@/lib/checkSheet'
 import type { CardDeck, CardItem, CardMode, CardStat } from '@/types'
 
+/** 束に対応する教材の PDF（画像の切り出し元） */
+export interface CardPdf {
+  id: number
+  title: string
+  pageCount: number
+}
+/** 画像の差し替え後のカードの画像の状態（画面のカードに反映する） */
+export interface CardImageState {
+  hasProblemImage: boolean
+  hasAnswerImage: boolean
+  iv: string
+  customImages: ('problem' | 'answer')[]
+}
+
 /** 学習カード（鉄緑会 英文法・合格る確率・合格る計算）の API。生徒専用 */
 export const cardsApi = {
   async decks(subject?: 'english' | 'math'): Promise<CardDeck[]> {
@@ -18,6 +32,26 @@ export const cardsApi = {
   /** 問題・解答の画像 URL（要 Bearer。AuthImage で表示）。iv は画像の版（差し替え時のキャッシュ避け） */
   imageUrl(itemId: number, kind: 'problem' | 'answer', iv?: string): string {
     return `/cards/items/${itemId}/image/${kind}${iv ? `?v=${iv}` : ''}`
+  },
+
+  /** 束に対応する個別学習データの教材の PDF 一覧（「解説の画像を編集」で教材のページから切り出すため） */
+  async pdfs(deckId: number): Promise<{ bookId: number | null; pdfs: CardPdf[] }> {
+    const { data } = await client.get(`/cards/decks/${deckId}/pdfs`)
+    return data.data
+  },
+
+  /** 画像の差し替え（生徒ごと。元のカードの画像は変わらない） */
+  async uploadImage(itemId: number, kind: 'problem' | 'answer', image: Blob): Promise<CardImageState> {
+    const fd = new FormData()
+    fd.append('image', image, 'image.jpg')
+    const { data } = await client.post(`/cards/items/${itemId}/image/${kind}`, fd)
+    return data.data
+  },
+
+  /** 差し替えを取り消して元の画像に戻す */
+  async resetImage(itemId: number, kind: 'problem' | 'answer'): Promise<CardImageState> {
+    const { data } = await client.delete(`/cards/items/${itemId}/image/${kind}`)
+    return data.data
   },
 
   async attempt(

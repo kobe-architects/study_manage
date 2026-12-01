@@ -18,6 +18,8 @@ const emit = defineEmits<{
   grade: [q: QuizSummary]
   edit: [q: QuizSummary]
   remove: [q: QuizSummary]
+  /** 再テスト（採点・添削済みのものから同じ出題内容で新しい小テストを作る） */
+  retest: [q: QuizSummary]
 }>()
 
 type StatusKey = 'all' | 'assigned' | 'overdue' | 'partial' | 'submitted' | 'graded'
@@ -143,7 +145,7 @@ function quizLabel(q: QuizSummary): string {
 
 // ---- 操作ボタン。主操作は常にボタン、その他はタブレット・スマホでは「操作」メニューにまとめる ----
 const compact = computed(() => viewportWidth.value <= 900)
-type ActionKey = 'pdf' | 'remove' | 'edit' | 'grade' | 'resubmit'
+type ActionKey = 'pdf' | 'remove' | 'edit' | 'grade' | 'resubmit' | 'retest'
 function secondary(q: QuizSummary): (ActionMenuItem & { key: ActionKey })[] {
   const pdf = { key: 'pdf' as const, label: '問題PDF' }
   if (props.role === 'owner') {
@@ -152,13 +154,14 @@ function secondary(q: QuizSummary): (ActionMenuItem & { key: ActionKey })[] {
     if (q.status === 'submitted' && q.selfCreated) list.push({ key: 'resubmit', label: '撮り直して再提出' })
     if (q.status === 'graded' && (q.selfGraded || q.selfCreated)) list.push({ key: 'resubmit', label: '再提出' })
     if (q.status === 'graded' && q.selfCreated) list.push({ key: 'grade', label: '採点・添削をやり直す' })
+    if (q.status === 'graded' && q.selfCreated) list.push({ key: 'retest', label: '再テスト' })
     list.push(pdf)
     if (q.selfCreated) list.push({ key: 'remove', label: '削除', danger: true })
     return list
   }
   const remove = { key: 'remove' as const, label: '削除', danger: true }
   if (q.status === 'submitted' || q.status === 'partial') return [pdf, remove]
-  if (q.status === 'graded') return [{ key: 'grade', label: '採点・添削' }, pdf, remove]
+  if (q.status === 'graded') return [{ key: 'grade', label: '採点・添削' }, { key: 'retest', label: '再テスト' }, pdf, remove]
   return [{ key: 'edit', label: '編集' }, pdf, remove]
 }
 function onAction(q: QuizSummary, key: string) {
@@ -167,6 +170,7 @@ function onAction(q: QuizSummary, key: string) {
   else if (key === 'edit') emit('edit', q)
   else if (key === 'grade') emit('grade', q)
   else if (key === 'resubmit') emit('capture', q)
+  else if (key === 'retest') emit('retest', q)
 }
 
 // ---- コメント（講師のメモ・生徒の一言）のポップオーバー ----
@@ -344,6 +348,9 @@ function dueClass(q: QuizSummary): string {
                   <span class="badge" :class="statusOf(q)">{{ STATUS_LABEL[statusOf(q)] }}</span>
                   <span v-if="q.selfCreated" class="badge self" title="生徒が自分で出題した小テスト">自己出題</span>
                   <span v-if="q.status === 'graded' && q.selfGraded" class="badge self">自己採点</span>
+                  <!-- 再テスト: 前回（元の小テスト）の得点率を添える。元の小テストには再テストの回数 -->
+                  <span v-if="q.retestOfId" class="badge retest" :title="q.retestPrev ? `前回 ${q.retestPrev.score} / ${q.retestPrev.maxScore}点（${q.retestPrev.rate}%）` : '再テスト'">再テスト<template v-if="q.retestPrev">（前回 {{ q.retestPrev.rate }}%）</template></span>
+                  <span v-if="q.retestCount" class="badge sub" title="この小テストから再テストを出題済み">再テスト {{ q.retestCount }}回</span>
                   <span v-if="q.status === 'partial'" class="badge sub">{{ q.submittedPageCount }}/{{ q.pageCount }} ページ提出済み</span>
                   <span v-else-if="q.status === 'assigned' && q.answeredCount" class="badge sub">{{ q.answeredCount }}/{{ q.pageCount }} 撮影済み</span>
                 </div>
@@ -713,6 +720,10 @@ function dueClass(q: QuizSummary): string {
   background: #efe9fb;
   color: #5b3fa0;
   margin-left: 4px;
+}
+.badge.retest {
+  background: #fff4e5;
+  color: #b7681a;
 }
 .sub-date {
   font-size: 10.5px;
