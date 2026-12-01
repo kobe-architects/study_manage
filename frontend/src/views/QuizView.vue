@@ -317,7 +317,7 @@ const revealed = ref(false)
 const selected = ref<number | null>(null)
 const inputVal = ref('')
 const choicesShown = ref(false) // 4択の段階表示
-/** 消去法: 違うと思う選択肢に一時的に取り消し線を付ける（次の問題で消える。記録はしない） */
+/** 消去法: 選択肢をタップすると取り消し線（もう一度で戻る）。残り 1 つになったら「回答」で解答（記録しない一時的な印。ユーザー指示 2026-12-01） */
 const struck = ref<Set<number>>(new Set())
 function toggleStrike(i: number) {
   if (revealed.value) return
@@ -325,6 +325,11 @@ function toggleStrike(i: number) {
   if (n.has(i)) n.delete(i)
   else n.add(i)
   struck.value = n
+}
+const remainingChoices = computed(() => (displayed.value?.choices ?? []).map((_, i) => i).filter((i) => !struck.value.has(i)))
+function answerRemaining() {
+  if (revealed.value || remainingChoices.value.length !== 1) return
+  answerChoice(remainingChoices.value[0]!)
 }
 const explainOpen = ref(false) // 「解説」モーダル
 
@@ -701,7 +706,10 @@ function onQuizKey(e: KeyboardEvent) {
     nextQ()
   } else if (!revealed.value && quizType.value === 'choice' && /^[1-5]$/.test(e.key)) {
     if (!choicesShown.value) choicesShown.value = true
-    else answerChoice(Number(e.key) - 1)
+    else toggleStrike(Number(e.key) - 1)
+  } else if (!revealed.value && quizType.value === 'choice' && choicesShown.value && e.key === 'Enter') {
+    e.preventDefault()
+    answerRemaining()
   }
 }
 onBeforeUnmount(() => {
@@ -978,23 +986,26 @@ function toggleSec(id: number) {
           <template v-if="quizType === 'choice'">
             <button v-if="!choicesShown" class="reveal-btn" @click="choicesShown = true">選択肢を表示</button>
             <div v-else style="display: flex; flex-direction: column; gap: 8px">
-              <div v-for="(c, i) in displayed.choices" :key="i" class="choice-row" :class="{ withx: !revealed }">
-                <button
-                  class="choice"
-                  :class="{ struck: !revealed && struck.has(i) }"
-                  :style="{
-                    border: '1.5px solid ' + (revealed ? (c.isCorrect ? '#9ed4b3' : i === selected ? '#f0b8be' : '#e3e6ea') : '#e3e6ea'),
-                    background: revealed ? (c.isCorrect ? '#eaf7ef' : i === selected ? '#fdeef0' : '#fff') : !revealed && struck.has(i) ? '#f6f7f9' : '#fff',
-                    color: (revealed && !c.isCorrect && i !== selected) || (!revealed && struck.has(i)) ? '#9aa1ab' : '#1c2024',
-                  }"
-                  @click="answerChoice(i)"
-                >
-                  <span class="dm" style="font-weight: 700; color: #9aa1ab">{{ 'ABCD'[i] }}</span>
-                  <span class="choice-text" style="flex: 1">{{ c.meaning }}</span>
-                  <span style="font-weight: 700">{{ revealed ? (c.isCorrect ? '○' : i === selected ? '×' : '') : '' }}</span>
-                </button>
-                <!-- 消去法: 違うと思う選択肢に取り消し線（解答するまでの一時的な印） -->
-                <button v-if="!revealed" type="button" class="choice-x" :class="{ on: struck.has(i) }" :aria-label="struck.has(i) ? '取り消し線を消す' : '取り消し線を付ける（消去法）'" @click="toggleStrike(i)">✕</button>
+              <!-- 消去法: タップで取り消し線（もう一度で戻る）。残り 1 つになったら下の「回答」 -->
+              <button
+                v-for="(c, i) in displayed.choices"
+                :key="i"
+                class="choice"
+                :class="{ struck: !revealed && struck.has(i), sel: !revealed && remainingChoices.length === 1 && remainingChoices[0] === i }"
+                :style="{
+                  border: '1.5px solid ' + (revealed ? (c.isCorrect ? '#9ed4b3' : i === selected ? '#f0b8be' : '#e3e6ea') : !revealed && remainingChoices.length === 1 && remainingChoices[0] === i ? '#3b50cc' : '#e3e6ea'),
+                  background: revealed ? (c.isCorrect ? '#eaf7ef' : i === selected ? '#fdeef0' : '#fff') : !revealed && struck.has(i) ? '#f6f7f9' : '#fff',
+                  color: (revealed && !c.isCorrect && i !== selected) || (!revealed && struck.has(i)) ? '#9aa1ab' : '#1c2024',
+                }"
+                @click="revealed ? undefined : toggleStrike(i)"
+              >
+                <span class="dm" style="font-weight: 700; color: #9aa1ab">{{ 'ABCD'[i] }}</span>
+                <span class="choice-text" style="flex: 1">{{ c.meaning }}</span>
+                <span style="font-weight: 700">{{ revealed ? (c.isCorrect ? '○' : i === selected ? '×' : '') : '' }}</span>
+              </button>
+              <div v-if="!revealed" class="choice-answer-row">
+                <span class="choice-answer-hint">{{ remainingChoices.length === 1 ? '残った選択肢で回答します' : '違うと思う選択肢をタップして消していき、残り 1 つにしてください' }}</span>
+                <button type="button" class="choice-answer" :disabled="remainingChoices.length !== 1" @click="answerRemaining">回答</button>
               </div>
             </div>
           </template>
@@ -1368,33 +1379,38 @@ button.vstat.due:disabled .due-go {
   cursor: pointer;
   text-align: left;
 }
-.choice-row {
+.choice-answer-row {
   display: flex;
-  align-items: stretch;
-  min-width: 0;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 2px;
 }
-.choice-row .choice {
+.choice-answer-hint {
   flex: 1;
-  min-width: 0;
+  font-size: 11.5px;
+  color: var(--faint);
+  line-height: 1.4;
 }
-.choice-row.withx .choice {
-  border-top-right-radius: 0 !important;
-  border-bottom-right-radius: 0 !important;
-  border-right: none !important;
-}
-.choice-x {
-  flex-shrink: 0;
-  width: 40px;
-  border: 1.5px solid #e3e6ea;
-  border-radius: 0 12px 12px 0;
-  background: #fff;
-  color: #b4bac3;
-  font-size: 13px;
+.choice-answer {
+  min-width: 120px;
+  padding: 11px 22px;
+  border: none;
+  border-radius: 12px;
+  background: #1c2024;
+  color: #fff;
+  font-size: 14px;
+  font-weight: 700;
   cursor: pointer;
+  font-family: inherit;
 }
-.choice-x.on {
-  color: #c0444f;
-  background: #fdeef0;
+.choice-answer:disabled {
+  background: #e3e6ea;
+  color: #9aa1ab;
+  cursor: default;
+}
+.choice.sel {
+  font-weight: 700;
 }
 .choice.struck .choice-text {
   text-decoration: line-through;

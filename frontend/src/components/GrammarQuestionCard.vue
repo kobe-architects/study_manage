@@ -121,7 +121,10 @@ function pick(i: number) {
   const ok = i === q.value.answerIndex
   emit('answer', { isCorrect: ok, answer: i < 0 ? 'わからない' : q.value.format === 'image' ? choiceLabel(i) : `${CIRCLED[i]} ${choices.value[i] ?? ''}`.trim() })
 }
-/** 消去法: 違うと思う選択肢に一時的に取り消し線を付ける（解答すると消える。記録はしない） */
+/**
+ * 選択（choice）は消去法で答える: 選択肢をタップすると取り消し線（もう一度で戻る）、残り 1 つになったら下の「回答」で解答。
+ * 取り消し線は一時的な印で記録しない（ユーザー指示 2026-12-01）
+ */
 const struck = ref<Set<number>>(new Set())
 function toggleStrike(i: number) {
   if (revealed.value) return
@@ -131,9 +134,16 @@ function toggleStrike(i: number) {
   struck.value = n
   haptic()
 }
+/** 取り消していない選択肢の番号 */
+const remainingChoices = computed(() => choices.value.map((_, i) => i).filter((i) => !struck.value.has(i)))
+/** 残り 1 つになった選択肢で解答 */
+function answerRemaining() {
+  if (revealed.value || remainingChoices.value.length !== 1) return
+  pick(remainingChoices.value[0]!)
+}
 watch(() => q.value.id, () => (struck.value = new Set()))
 function choiceClass(i: number) {
-  if (!revealed.value) return { sel: selected.value === i, struck: struck.value.has(i) }
+  if (!revealed.value) return { sel: remainingChoices.value.length === 1 && remainingChoices.value[0] === i, struck: struck.value.has(i) }
   return { ok: i === q.value.answerIndex, ng: selected.value === i && i !== q.value.answerIndex, dim: i !== q.value.answerIndex && i !== selected.value }
 }
 
@@ -261,6 +271,7 @@ const fillAnswerLabel = computed(() => (q.value.answers ?? []).map((alts) => alt
 const canSubmit = computed(() => {
   if (revealed.value) return false
   if (q.value.format === 'order') return chosen.value.length > 0
+  if (q.value.format === 'choice') return remainingChoices.value.length === 1
   if (q.value.format === 'fill' || imageTyped.value) return filled.value
   if (q.value.format === 'image' && !imageChoice.value) return !peeked.value // 「答えを見る」
   return false
@@ -268,6 +279,7 @@ const canSubmit = computed(() => {
 watch(canSubmit, (v) => emit('canSubmit', v), { immediate: true })
 function submit() {
   if (q.value.format === 'order') submitOrder()
+  else if (q.value.format === 'choice') answerRemaining()
   else if (q.value.format === 'fill' || imageTyped.value) submitFill()
   else if (q.value.format === 'image' && !imageChoice.value) peeked.value = true
 }
@@ -291,7 +303,8 @@ function onKey(e: KeyboardEvent) {
   if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA')) return
   if (/^[1-9]$/.test(e.key) && (q.value.format === 'choice' || q.value.format === 'error' || imageChoice.value)) {
     const i = Number(e.key) - 1
-    if (i < choices.value.length) pick(i)
+    // 選択（4 択）は数字キーで取り消し線の付け外し、Enter で回答。誤り指摘・画像の番号選択は従来どおり即解答
+    if (i < choices.value.length) (q.value.format === 'choice' ? toggleStrike : pick)(i)
   } else if (e.key === 'Enter' && canSubmit.value) {
     e.preventDefault()
     submit()
@@ -437,14 +450,15 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
           <span v-else-if="!revealed" class="gq-nums-hint">答えを考えてから、下の「答えを見る」で解答欄を表示して ○／× を付けてください</span>
         </div>
         <div v-else-if="q.format === 'choice'" class="gq-choices">
-          <div v-for="(c, i) in choices" :key="i" class="gq-choice-row" :class="{ withx: !revealed }">
-            <button class="gq-choice" :class="choiceClass(i)" :disabled="revealed" @click="pick(i)">
-              <span class="n dm">{{ CIRCLED[i] }}</span>
-              <span class="t dm"><template v-for="(s, k) in ulSegments(c)" :key="k"><u v-if="s.u" class="ul">{{ s.t }}</u><template v-else>{{ s.t }}</template></template></span>
-              <span class="mk">{{ revealed ? (i === q.answerIndex ? '○' : selected === i ? '×' : '') : '' }}</span>
-            </button>
-            <!-- 消去法: 違うと思う選択肢に取り消し線（解答するまでの一時的な印） -->
-            <button v-if="!revealed" type="button" class="gq-x" :class="{ on: struck.has(i) }" :aria-label="struck.has(i) ? '取り消し線を消す' : '取り消し線を付ける（消去法）'" :title="struck.has(i) ? '取り消し線を消す' : '違うと思う選択肢に取り消し線（消去法）'" @click="toggleStrike(i)">✕</button>
+          <!-- 消去法: タップで取り消し線（もう一度で戻る）。残り 1 つになったら下の「回答」 -->
+          <button v-for="(c, i) in choices" :key="i" class="gq-choice" :class="choiceClass(i)" :disabled="revealed" @click="toggleStrike(i)">
+            <span class="n dm">{{ CIRCLED[i] }}</span>
+            <span class="t dm"><template v-for="(s, k) in ulSegments(c)" :key="k"><u v-if="s.u" class="ul">{{ s.t }}</u><template v-else>{{ s.t }}</template></template></span>
+            <span class="mk">{{ revealed ? (i === q.answerIndex ? '○' : selected === i ? '×' : '') : '' }}</span>
+          </button>
+          <div v-if="!revealed" class="gq-answer-row">
+            <span class="gq-answer-hint">{{ remainingChoices.length === 1 ? '残った選択肢で回答します' : '違うと思う選択肢をタップして消していき、残り 1 つにしてください' }}</span>
+            <button type="button" class="gq-answer" :disabled="remainingChoices.length !== 1" @click="answerRemaining">回答</button>
           </div>
         </div>
         <div v-else-if="q.format === 'error'" class="gq-nums">
@@ -584,33 +598,35 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
   flex-direction: column;
   gap: 8px;
 }
-.gq-choice-row {
+.gq-answer-row {
   display: flex;
-  align-items: stretch;
-  min-width: 0;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 6px;
 }
-.gq-choice-row .gq-choice {
+.gq-answer-hint {
   flex: 1;
-  min-width: 0;
+  font-size: 11.5px;
+  color: var(--faint);
+  line-height: 1.4;
 }
-.gq-choice-row.withx .gq-choice {
-  border-top-right-radius: 0;
-  border-bottom-right-radius: 0;
-  border-right: none;
-}
-.gq-x {
-  flex-shrink: 0;
-  width: 38px;
-  border: 1.5px solid #e3e6ea;
-  border-radius: 0 12px 12px 0;
-  background: #fff;
-  color: #b4bac3;
-  font-size: 13px;
+.gq-answer {
+  min-width: 120px;
+  padding: 11px 22px;
+  border: none;
+  border-radius: 12px;
+  background: #1c2024;
+  color: #fff;
+  font-size: 14px;
+  font-weight: 700;
   cursor: pointer;
+  font-family: inherit;
 }
-.gq-x.on {
-  color: #c0444f;
-  background: #fdeef0;
+.gq-answer:disabled {
+  background: #e3e6ea;
+  color: #9aa1ab;
+  cursor: default;
 }
 .gq-choice.struck {
   color: #9aa1ab;
