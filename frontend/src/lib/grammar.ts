@@ -162,12 +162,13 @@ export function splitCorrection(answerText: string | null): { from: string; to: 
   return m ? { from: m[1]!.trim(), to: m[2]!.trim() } : null
 }
 
-/** 選択: 正解後に空所へ埋める語句（空所が複数のときは「 — 」区切りの正解を順に。合わないときは null） */
+/** 選択: 正解後に空所へ埋める語句（空所が複数のときは「 — 」区切りの正解を順に。「共通の1語」は全部の空所に同じ語。合わないときは null） */
 export function choiceFillParts(q: GrammarQuestion): string[] | null {
   const n = blankCount(q.question)
   if (n === 0 || !q.answerText) return null
   if (n === 1) return [q.answerText]
   const parts = q.answerText.split(/\s*[—–]\s*/)
+  if (parts.length === 1 && /共通/.test(`${q.question} ${q.instruction ?? ''}`)) return Array(n).fill(parts[0]!)
   return parts.length === n ? parts : null
 }
 
