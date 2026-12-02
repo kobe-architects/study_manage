@@ -176,7 +176,7 @@ function toggleImp(v: string) {
 }
 type Target = 'all' | 'unanswered' | 'incorrect' | 'unsure' | 'due'
 const target = ref<Target>('all')
-const ordered = ref(true)
+const ordered = ref(false) // 出題順のデフォルトは「ランダム」（ユーザー指示 2026-12-02）
 const count = ref(10)
 const wantCount = computed(() => {
   const n = Number(count.value)
