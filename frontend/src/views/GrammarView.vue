@@ -19,7 +19,7 @@ import { grammarApi } from '@/api/grammar'
 import { sessionsApi } from '@/api/sessions'
 import { shuffle } from '@/lib/design'
 import { QuestionTimer } from '@/lib/quizTimer'
-import { CIRCLED, FORMATS, FORMAT_INFO, chapterParts, plainText, questionPreview, statusOf } from '@/lib/grammar'
+import { CIRCLED, FORMATS, FORMAT_INFO, chapterParts, noText, plainText, questionPreview, statusOf } from '@/lib/grammar'
 import { attachRecordMarks, openCheckSheet } from '@/lib/checkSheet'
 import { buildFirstStepSheetSpec } from '@/lib/firstStepSheet'
 import { createGrammarNote } from '@/lib/grammarNote'
@@ -604,7 +604,7 @@ const listPool = computed(() => {
     (q) =>
       (!listChapter.value || q.chapterNo === listChapter.value) &&
       (listStatus.value === 'all' || statusOf(q).key === listStatus.value) &&
-      (!term || `${q.question} ${q.translation ?? ''} ${q.instruction ?? ''} ${q.no}`.toLowerCase().includes(term)),
+      (!term || `${q.question} ${q.translation ?? ''} ${q.instruction ?? ''} ${q.no} ${q.noLabel ?? ''}`.toLowerCase().includes(term)),
   )
 })
 const listRows = computed(() => listPool.value.slice(0, listLimit.value))
@@ -755,7 +755,7 @@ watch([listQ, listChapter, listStatus], () => (listLimit.value = 60))
           <div v-else-if="!listRows.length" style="padding: 30px; text-align: center; color: var(--faint); font-size: 13px">該当する問題はありません</div>
           <div v-else class="qlist">
             <button v-for="q in listRows" :key="q.id" class="qrow" @click="startFrom(q)">
-              <span class="q-no dm">{{ q.no }}</span>
+              <span class="q-no dm">{{ noText(q) }}</span>
               <span class="q-fmt" :style="{ background: FORMAT_INFO[q.format].bg, color: FORMAT_INFO[q.format].fg }">{{ FORMAT_INFO[q.format].short }}</span>
               <span class="q-text dm">{{ questionPreview(q) }}</span>
               <span class="q-st" :style="{ color: statusOf(q).c }">{{ statusOf(q).t }}</span>
@@ -782,7 +782,7 @@ watch([listQ, listChapter, listStatus], () => (listLimit.value = 60))
           <div style="font-size: 13px; font-weight: 700; margin-bottom: 6px">不正解の問題（{{ incorrectList.length }}）</div>
           <div v-for="q in incorrectList" :key="q.id" class="res-row">
             <div style="display: flex; align-items: center; gap: 8px; margin-bottom: 3px">
-              <span class="q-no dm">No.{{ q.no }}</span>
+              <span class="q-no dm">No.{{ noText(q) }}</span>
               <span class="q-fmt" :style="{ background: FORMAT_INFO[q.format].bg, color: FORMAT_INFO[q.format].fg }">{{ q.formatLabel }}</span>
               <span style="font-size: 11px; color: var(--faint)">{{ q.chapter }}</span>
               <button v-if="!isFirstStep" class="note-mini" :class="{ made: !!q.noteId }" :disabled="noteBusy !== null" @click="makeNote(q, quiz.results[quiz.list.indexOf(q)] ?? null)">{{ noteLabel(q) }}</button>
@@ -797,7 +797,7 @@ watch([listQ, listChapter, listStatus], () => (listLimit.value = 60))
           <div style="font-size: 13px; font-weight: 700; margin-bottom: 6px; color: #2f5fc4">あいまいな問題（{{ unsureList.length }}）</div>
           <div v-for="q in unsureList" :key="q.id" class="res-row">
             <div style="display: flex; align-items: center; gap: 8px; margin-bottom: 3px">
-              <span class="q-no dm">No.{{ q.no }}</span>
+              <span class="q-no dm">No.{{ noText(q) }}</span>
               <span class="q-fmt" :style="{ background: FORMAT_INFO[q.format].bg, color: FORMAT_INFO[q.format].fg }">{{ q.formatLabel }}</span>
               <span style="font-size: 11px; color: var(--faint)">{{ q.chapter }}</span>
               <button v-if="!isFirstStep" class="note-mini" :class="{ made: !!q.noteId }" :disabled="noteBusy !== null" @click="makeNote(q, quiz.results[quiz.list.indexOf(q)] ?? null)">{{ noteLabel(q) }}</button>

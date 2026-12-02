@@ -188,8 +188,29 @@ export function fillSentence(text: string, parts: string[]): string {
   return out
 }
 
-/** 読み上げ用の完成文（指示の〔 〕・（下線部 …）は除く） */
+/** 番号の表示（発音・アクセントは教材どおり「発音-1」「アクセント-1」） */
+export function noText(q: Pick<GrammarQuestion, 'no' | 'noLabel'>): string {
+  return q.noLabel || String(q.no)
+}
+
+/** Theme の表示（発音の「Point 1」・アクセントの「Rule 1」・特別編の名前があればそれ。無ければ「Theme n」） */
+export function themeText(q: Pick<GrammarQuestion, 'theme' | 'themeLabel'>): string {
+  return q.themeLabel || `Theme ${q.theme}`
+}
+
+/** 読み上げ用の文: 発音記号［…］・丸数字・区切りの「／」を除く */
+export function speechText(s: string): string {
+  return plainText(s)
+    .replace(/\[[^\]]*\]/g, ' ')
+    .replace(/[①-⑨]/g, ' ')
+    .replace(/[／]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+/** 読み上げ用の完成文（指示の〔 〕・（下線部 …）は除く）。教材どおりの完成文（completed）があればそれを使う */
 export function completedSentence(q: GrammarQuestion): string {
+  if (q.completed) return q.completed.replace(/〔.*?〕/g, '').replace(/[ \t]+/g, ' ').trim()
   if (q.format === 'image') return q.question
   let s = q.question
   if (q.format === 'choice') {

@@ -15,7 +15,9 @@ use Illuminate\Support\Facades\DB;
  *   "chapter": "第1章 時制", "theme": 1, "format": "choice", "formatLabel": "選択", "importance": null,
  *   "instruction": null, "question": "...", "choices": ["..."], "answerIndex": 1, "answerText": "...",
  *   "answers": null, "answerNote": null, "missing": [], "unneeded": [], "translation": "...", "source": "...", "note": null,
- *   "explanation": "解説ページの文章（任意）", "explanationPage": 2 } ] } ] }
+ *   "explanation": "解説ページの文章（任意）", "explanationPage": 2,
+ *   "noLabel": "発音-1（任意）", "themeLabel": "Point 1（任意）", "completed": "完成文（任意）" } ] } ] }
+ * スクランブルは 2026-12-02 に手直し済みの Excel から作り直した（docs/design/deploy/ocr/build_scramble_excel.py）。
  * （JSON の生成は docs/other の Excel から。変換スクリプトはこのコマンドの説明に従う形式で出力する）
  * ファーストステップ（database/data/first_step_grammar.json。docs/design/deploy/ocr/build_fs.py で PDF から生成）も同じ形式で、
  *   php artisan grammar:import --file=database/data/first_step_grammar.json
@@ -53,9 +55,11 @@ class ImportGrammarQuestions extends Command
                     $rows[] = [
                         'book' => $key,
                         'no' => (int) $q['no'],
+                        'no_label' => $q['noLabel'] ?? null,
                         'chapter_no' => (int) $q['chapterNo'],
                         'chapter' => mb_substr((string) $q['chapter'], 0, 100),
                         'theme' => (int) $q['theme'],
+                        'theme_label' => isset($q['themeLabel']) ? mb_substr((string) $q['themeLabel'], 0, 60) : null,
                         'format' => $q['format'],
                         'format_label' => mb_substr((string) $q['formatLabel'], 0, 20),
                         'importance' => $q['importance'] ?? null,
@@ -64,6 +68,7 @@ class ImportGrammarQuestions extends Command
                         'choices' => $enc($q['choices'] ?? null),
                         'answer_index' => $q['answerIndex'] ?? null,
                         'answer_text' => $q['answerText'] ?? null,
+                        'completed' => $q['completed'] ?? null,
                         'answers' => $enc($q['answers'] ?? null),
                         'answer_note' => isset($q['answerNote']) ? mb_substr((string) $q['answerNote'], 0, 100) : null,
                         'missing' => $enc($q['missing'] ?? null),

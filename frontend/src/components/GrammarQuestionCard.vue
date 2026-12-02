@@ -28,10 +28,12 @@ import {
   fillInputCount,
   gradeFill,
   gradeOrder,
+  noText,
   orderSlot,
   splitBlanks,
   splitCorrection,
   splitLeadingNote,
+  themeText,
   ulSegments,
 } from '@/lib/grammar'
 import { haptic } from '@/lib/native'
@@ -72,7 +74,7 @@ const imageTyped = computed(() => q.value.format === 'image' && !imageChoice.val
 /** 画像出題の ①〜 のボタンの表示（ファーストステップは ア〜エ） */
 const choiceLabel = (i: number) => q.value.choices?.[i] ?? CIRCLED[i] ?? String(i + 1)
 /** 画像出題の解答欄の見出し（ファーストステップは大問の答えの行なので、どの番号を見るかを示す） */
-const answerImageLabel = computed(() => (q.value.book === 'first_step' ? `解答欄（${(q.value.source ?? '').split('・')[1] ?? ''} の答えを見てください）` : `解答欄（No.${q.value.no} の行を見てください）`))
+const answerImageLabel = computed(() => (q.value.book === 'first_step' ? `解答欄（${(q.value.source ?? '').split('・')[1] ?? ''} の答えを見てください）` : `解答欄（No.${noText(q.value)} の行を見てください）`))
 const peeked = ref(false) // 画像出題（自己判定）: 答えを見た
 
 // ---- 形式ごとの入力状態 ----
@@ -311,9 +313,9 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
   <div class="gq card">
     <!-- 見出し: 番号・章・Theme・形式・重要度 -->
     <div class="gq-meta">
-      <span class="dm gq-no">No.{{ q.no }}</span>
+      <span class="dm gq-no">No.{{ noText(q) }}</span>
       <span class="gq-ch">{{ q.chapter }}</span>
-      <span class="gq-th">{{ q.book === 'first_step' ? q.source : `Theme ${q.theme}` }}</span>
+      <span class="gq-th">{{ q.book === 'first_step' ? q.source : themeText(q) }}</span>
       <span class="gq-fmt" :style="{ background: fmt.bg, color: fmt.fg }">{{ q.formatLabel }}</span>
       <span v-if="q.importance" class="gq-imp">{{ q.importance }}</span>
     </div>

@@ -58,7 +58,7 @@ class GrammarNoteClassifier
             'mistake_deck_id' => self::deck($userId)->id,
             'resource_book_id' => null,
             'source' => null,
-            'title' => sprintf('No.%d %s', $q->no, $chapterName !== '' ? $chapterName : $bookName),
+            'title' => sprintf('No.%s %s', $q->no_label ?: $q->no, $chapterName !== '' ? $chapterName : $bookName),
         ];
 
         $book = ResourceBook::where('user_id', $userId)->where('title', 'like', '%スクランブル%')->orderBy('id')->first();

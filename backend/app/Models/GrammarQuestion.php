@@ -28,8 +28,8 @@ class GrammarQuestion extends Model
     ];
 
     protected $fillable = [
-        'book', 'no', 'chapter_no', 'chapter', 'theme', 'format', 'format_label', 'importance',
-        'instruction', 'question', 'choices', 'answer_index', 'answer_text', 'answers', 'answer_note',
+        'book', 'no', 'no_label', 'chapter_no', 'chapter', 'theme', 'theme_label', 'format', 'format_label', 'importance',
+        'instruction', 'question', 'choices', 'answer_index', 'answer_text', 'completed', 'answers', 'answer_note',
         'missing', 'unneeded', 'translation', 'source', 'note', 'explanation', 'explanation_page',
         'problem_image', 'answer_image', 'explanation_image', 'choice_count',
     ];

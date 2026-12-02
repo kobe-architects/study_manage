@@ -11,7 +11,7 @@ import AuthImage from '@/components/AuthImage.vue'
 import type { GrammarAnswerResult } from '@/components/GrammarQuestionCard.vue'
 import { grammarApi } from '@/api/grammar'
 import { speak } from '@/lib/design'
-import { CIRCLED, answerSegments, completedSentence, plainText, splitCorrection, ulSegments } from '@/lib/grammar'
+import { CIRCLED, answerSegments, completedSentence, noText, plainText, speechText, splitCorrection, themeText, ulSegments } from '@/lib/grammar'
 import type { GrammarQuestion } from '@/types'
 
 /** simple: 大問まとめ出題（ファーストステップ）用。解答編の答えの画像と詳細解説だけを出す（正解・判定の行は大問カード側） */
@@ -31,7 +31,7 @@ const showMyAnswer = computed(
   () => !!props.result && !props.result.isCorrect && !!props.result.answer && props.result.answer !== 'わからない' && (q.value.format === 'order' || q.value.format === 'fill' || imageTyped.value),
 )
 /** 見出しの場所（ファーストステップはページ・大問・番号、スクランブルは章と Theme） */
-const where = computed(() => (q.value.book === 'first_step' ? q.value.source : `${q.value.chapter} / Theme ${q.value.theme}`))
+const where = computed(() => (q.value.book === 'first_step' ? q.value.source : `${q.value.chapter} / ${themeText(q.value)}`))
 
 // ---- 詳細解説（教材の解説ページの画像） ----
 const detailOpen = ref(false)
@@ -45,7 +45,7 @@ watch(() => q.value.id, () => {
     <div class="ex-modal ui-panel">
       <div class="ex-head">
         <span class="ex-title">解説</span>
-        <span class="ex-no dm">No.{{ q.no }}</span>
+        <span class="ex-no dm">No.{{ noText(q) }}</span>
         <span class="ex-ch">{{ where }}</span>
         <button class="ex-x" aria-label="閉じる" @click="emit('close')">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18" /></svg>
@@ -55,13 +55,13 @@ watch(() => q.value.id, () => {
       <div class="ex-body">
         <!-- 画像出題: 解答欄の画像 -->
         <div v-if="q.format === 'image' && q.hasAnswerImage" class="ex-imgbox">
-          <div class="ex-imglab">{{ q.book === 'first_step' ? `解答欄（${(q.source ?? '').split('・')[1] ?? ''} の答え）` : `解答欄（No.${q.no} の行）` }}</div>
+          <div class="ex-imglab">{{ q.book === 'first_step' ? `解答欄（${(q.source ?? '').split('・')[1] ?? ''} の答え）` : `解答欄（No.${noText(q)} の行）` }}</div>
           <AuthImage :src="grammarApi.imageUrl(q.id, 'answer')" class="ex-img" alt="解答" />
         </div>
         <!-- 完成文（タップで読み上げ）。発音問題のように文が無いときは出さない -->
-        <div v-if="q.format !== 'image' && sentence" class="ex-sent dm" title="タップで読み上げ" @click="speak(sentence)">
+        <div v-if="q.format !== 'image' && sentence" class="ex-sent dm" title="タップで読み上げ" @click="speak(speechText(sentence))">
           {{ sentence }}
-          <button class="bare ex-spk" aria-label="読み上げ" @click.stop="speak(sentence)">
+          <button class="bare ex-spk" aria-label="読み上げ" @click.stop="speak(speechText(sentence))">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M11 5L6 9H3v6h3l5 4z" /><path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13" /></svg>
           </button>
         </div>
@@ -118,7 +118,7 @@ watch(() => q.value.id, () => {
         <div class="ex-modal wide ui-panel">
           <div class="ex-head">
             <span class="ex-title">詳細解説</span>
-            <span class="ex-no dm">No.{{ q.no }}</span>
+            <span class="ex-no dm">No.{{ noText(q) }}</span>
             <span class="ex-ch">{{ where }}</span>
             <button class="ex-x" aria-label="閉じる" @click="detailOpen = false">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18" /></svg>
@@ -127,11 +127,11 @@ watch(() => q.value.id, () => {
           <div class="ex-body">
             <!-- 文字に起こした問題（語い以降）: 教材の問題と解答欄の切り抜きも見られるようにする（読み取りの確認用） -->
             <div v-if="q.format !== 'image' && q.hasProblemImage" class="ex-imgbox">
-              <div class="ex-imglab">教材の問題（No.{{ q.no }}）</div>
+              <div class="ex-imglab">教材の問題（No.{{ noText(q) }}）</div>
               <AuthImage :src="grammarApi.imageUrl(q.id, 'problem')" class="ex-img" alt="教材の問題" />
             </div>
             <div v-if="q.format !== 'image' && q.hasAnswerImage" class="ex-imgbox">
-              <div class="ex-imglab">教材の解答欄（No.{{ q.no }} の行）</div>
+              <div class="ex-imglab">教材の解答欄（No.{{ noText(q) }} の行）</div>
               <AuthImage :src="grammarApi.imageUrl(q.id, 'answer')" class="ex-img" alt="教材の解答欄" />
             </div>
             <!-- 教材の解説ページの該当部分（画像） -->

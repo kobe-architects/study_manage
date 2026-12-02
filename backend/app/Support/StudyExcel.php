@@ -42,9 +42,9 @@ final class StudyExcel
                 $st = $stats[$q->id] ?? null;
                 $choices = $q->choices ?: [];
                 $row = [
-                    (string) $q->no,
+                    $q->no_label ?: (string) $q->no,
                     $q->chapter,
-                    $q->theme !== null ? (string) $q->theme : null,
+                    $q->theme_label ?: ($q->theme !== null ? (string) $q->theme : null),
                     $q->format_label ?: self::formatLabel($q),
                     $q->importance,
                     $q->format === 'image' || ($q->problem_image && ! $q->question) ? '○' : null,
@@ -52,7 +52,7 @@ final class StudyExcel
                     self::plain($q->question),
                     self::plain($choices[0] ?? null), self::plain($choices[1] ?? null), self::plain($choices[2] ?? null), self::plain($choices[3] ?? null), self::plain($choices[4] ?? null),
                     self::answerLabel($q),
-                    self::completed($q),
+                    $q->completed ?: self::completed($q),
                     $q->unneeded ? implode('，', $q->unneeded) : null,
                     $q->missing ? implode('，', $q->missing) : null,
                     $q->answer_note,

@@ -5,7 +5,7 @@ import client from '@/api/client'
 import { grammarApi } from '@/api/grammar'
 import { mistakeApi } from '@/api/mistake'
 import type { GrammarAnswerResult } from '@/components/GrammarQuestionCard.vue'
-import { CIRCLED, answerSegments, completedSentence, splitCorrection, splitLeadingNote } from '@/lib/grammar'
+import { CIRCLED, answerSegments, completedSentence, noText, splitCorrection, splitLeadingNote, themeText, ulSegments } from '@/lib/grammar'
 import type { GrammarQuestion, MistakeNoteDetail } from '@/types'
 
 const W = 1400
@@ -20,6 +20,13 @@ export interface Seg {
   size?: number
   weight?: number
   color?: string
+  /** 下線（発音問題・特別編の下線部 ⟨ ⟩） */
+  underline?: boolean
+}
+
+/** 下線の印 ⟨ ⟩ を含む文字を、下線あり／なしの区切りに分けた Seg にする */
+function ulSegs(text: string, base: Omit<Seg, 'text'> = {}): Seg[] {
+  return ulSegments(text).map((s) => ({ ...base, text: s.t, underline: s.u || undefined }))
 }
 export interface Line {
   segs: Seg[]
@@ -79,7 +86,9 @@ function flow(ctx: CanvasRenderingContext2D, line: Line, y: number, measure: boo
       const size = p.seg.size ?? line.size
       ctx.font = `${p.seg.weight ?? 400} ${size}px ${FONT}`
       ctx.fillStyle = p.seg.color ?? INK
-      ctx.fillText(p.text, x0 + p.x, y + (p.row - 1) * lh + line.size * 1.1)
+      const base = y + (p.row - 1) * lh + line.size * 1.1
+      ctx.fillText(p.text, x0 + p.x, base)
+      if (p.seg.underline) ctx.fillRect(x0 + p.x, base + Math.max(3, size * 0.12), ctx.measureText(p.text.trimEnd()).width, Math.max(2, size * 0.06))
     }
   }
   return rows * lh
@@ -106,7 +115,7 @@ export function paintLines(lines: Line[]): Promise<Blob> {
 }
 
 function header(q: GrammarQuestion): Line {
-  const parts = [`No.${q.no}`, q.chapter, `Theme ${q.theme}`, q.formatLabel]
+  const parts = [`No.${noText(q)}`, q.chapter, themeText(q), q.formatLabel]
   if (q.importance) parts.push(q.importance)
   return { segs: [{ text: parts.join('　'), color: MUTED, weight: 700 }], size: 26 }
 }
@@ -120,7 +129,7 @@ export function renderProblemImage(q: GrammarQuestion): Promise<Blob> {
   if (q.instruction) inst.push(q.instruction)
   else if (q.format === 'error') inst.push('誤りを含む下線部を選べ')
   for (const t of inst) lines.push({ segs: [{ text: t, color: '#4b5563' }], size: 32, gapBefore: 18 })
-  lines.push({ segs: [{ text: lead.text, weight: 500 }], size: 42, gapBefore: 22 })
+  if (lead.text) lines.push({ segs: ulSegs(lead.text, { weight: 500 }), size: 42, gapBefore: 22 })
   if (q.format === 'choice' && q.choices?.length) {
     const short = q.choices.every((c) => c.length <= 20) && q.choices.length <= 4
     if (short) {
@@ -129,12 +138,12 @@ export function renderProblemImage(q: GrammarQuestion): Promise<Blob> {
         const segs: Seg[] = []
         for (const i of [r, r + half]) {
           if (i >= q.choices.length) continue
-          segs.push({ text: `${CIRCLED[i]} `, color: PRIMARY, weight: 700 }, { text: q.choices[i]! + '　　　　' })
+          segs.push({ text: `${CIRCLED[i]} `, color: PRIMARY, weight: 700 }, ...ulSegs(q.choices[i]!), { text: '　　　　' })
         }
         lines.push({ segs, size: 36, gapBefore: r === 0 ? 26 : 10, indent: 20 })
       }
     } else {
-      q.choices.forEach((c, i) => lines.push({ segs: [{ text: `${CIRCLED[i]} `, color: PRIMARY, weight: 700 }, { text: c }], size: 36, gapBefore: i === 0 ? 26 : 10, indent: 20 }))
+      q.choices.forEach((c, i) => lines.push({ segs: [{ text: `${CIRCLED[i]} `, color: PRIMARY, weight: 700 }, ...ulSegs(c)], size: 36, gapBefore: i === 0 ? 26 : 10, indent: 20 }))
     }
   } else if (q.format === 'order' && q.choices?.length) {
     lines.push({ segs: [{ text: '語句: ', color: MUTED, weight: 700 }, { text: q.choices.join(' ／ ') }], size: 32, gapBefore: 22, indent: 20 })
@@ -147,7 +156,7 @@ export function renderAnswerImage(q: GrammarQuestion, result: GrammarAnswerResul
   const lines: Line[] = []
   const label = (t: string): Seg => ({ text: `${t}　`, color: MUTED, weight: 700, size: 28 })
   if (q.format === 'choice') {
-    lines.push({ segs: [label('正解'), { text: `${CIRCLED[q.answerIndex ?? 0]} ${q.answerText ?? ''}`, color: PRIMARY, weight: 700 }], size: 40 })
+    lines.push({ segs: [label('正解'), ...ulSegs(`${CIRCLED[q.answerIndex ?? 0]} ${q.answerText ?? ''}`, { color: PRIMARY, weight: 700 })], size: 40 })
   } else if (q.format === 'error') {
     const corr = splitCorrection(q.answerText)
     const segs: Seg[] = [label('正解'), { text: `${CIRCLED[q.answerIndex ?? 0]} ${corr ? corr.from : (q.answerText ?? '')}`, color: PRIMARY, weight: 700 }]

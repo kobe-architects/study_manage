@@ -87,7 +87,7 @@ class GrammarController extends Controller
         ]);
     }
 
-    /** 問題・解答欄・解説の画像（PDF から切り出した JPEG。storage/app/private/grammar/ 以下） */
+    /** 問題・解答欄・解説の画像（PDF から切り出した JPEG・解説は PNG。storage/app/private/grammar/ 以下） */
     public function image(GrammarQuestion $question, string $kind): BinaryFileResponse
     {
         $col = ['problem' => 'problem_image', 'answer' => 'answer_image', 'explanation' => 'explanation_image'][$kind] ?? null;
@@ -95,7 +95,9 @@ class GrammarController extends Controller
         $path = storage_path('app/private/grammar/'.$question->{$col});
         abort_unless(is_file($path), 404);
 
-        return response()->file($path, ['Content-Type' => 'image/jpeg', 'Cache-Control' => 'private, max-age=86400']);
+        $type = str_ends_with(strtolower($path), '.png') ? 'image/png' : 'image/jpeg';
+
+        return response()->file($path, ['Content-Type' => $type, 'Cache-Control' => 'private, max-age=86400']);
     }
 
     /** 教材の解説ページの文章（詳細解説） */
@@ -305,9 +307,11 @@ class GrammarController extends Controller
             'id' => $q->id,
             'book' => $q->book,
             'no' => $q->no,
+            'noLabel' => $q->no_label, // 教材上の番号の表記（発音・アクセント。無ければ no）
             'chapterNo' => $q->chapter_no,
             'chapter' => $q->chapter,
             'theme' => $q->theme,
+            'themeLabel' => $q->theme_label,
             'format' => $q->format,
             'formatLabel' => $q->format_label,
             'importance' => $q->importance,
@@ -316,6 +320,7 @@ class GrammarController extends Controller
             'choices' => $q->choices,
             'answerIndex' => $q->answer_index,
             'answerText' => $q->answer_text,
+            'completed' => $q->completed,
             'answers' => $q->answers,
             'answerNote' => $q->answer_note,
             'missing' => $q->missing ?: [],

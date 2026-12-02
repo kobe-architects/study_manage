@@ -3,7 +3,7 @@
 // 回数欄に解いた日付を入れる（正解=黒・不正解=赤・あいまい=青）。構造データは data/scrambleSheet.ts。
 import { type SheetChapter, type SheetMark, type SheetRow, type SheetSpec, openCheckSheet } from '@/lib/checkSheet'
 import { SHEET_CHAPTERS, SHEET_QUESTIONS, SHEET_THEMES } from '@/data/scrambleSheet'
-import { chapterParts } from '@/lib/grammar'
+import { chapterParts, themeText } from '@/lib/grammar'
 import type { GrammarBookKey, GrammarQuestion } from '@/types'
 
 /** API の marks（連番 → [[日付, 0|1|2], ...]） */
@@ -102,19 +102,20 @@ export function buildBookSheetSpec(book: GrammarBookKey, bookName: string, quest
     let ch = chapters[chapters.length - 1]
     if (!ch || (ch as SheetChapter & { _no?: number })._no !== q.chapterNo) {
       const parts = chapterParts(q.chapter)
-      ch = Object.assign({ key: q.chapterNo, label: `第${q.chapterNo}章`, title: parts.name || q.chapter, rows: [] as SheetRow[] }, { _no: q.chapterNo }) as SheetChapter
+      // 特別編のように「第n章」で始まらない章は章名の先頭の語を見出しにする
+      const label = parts.no ? `第${q.chapterNo}章` : (q.chapter.split(/\s+/)[0] ?? q.chapter)
+      ch = Object.assign({ key: q.chapterNo, label, title: parts.no ? parts.name || q.chapter : q.chapter.replace(/^\S+\s*/, '') || q.chapter, rows: [] as SheetRow[] }, { _no: q.chapterNo }) as SheetChapter
       chapters.push(ch)
     }
     ch.rows.push({
-      no: q.no,
+      no: q.noLabel || q.no,
       cells: [q.formatLabel || '', { html: tagsHtml(q.importance ?? '') }],
       marks: toMarks(marks[String(q.no)]),
-      group: q.theme ? { key: String(q.theme), title: `Theme ${q.theme}` } : undefined,
+      group: q.theme ? { key: String(q.theme), title: themeText(q) } : undefined,
     })
   }
   for (const ch of chapters) {
-    const nos = ch.rows.map((r) => Number(r.no))
-    ch.sub = `${ch.rows.length}問・No.${Math.min(...nos)}–${Math.max(...nos)}`
+    ch.sub = `${ch.rows.length}問・No.${ch.rows[0]?.no ?? ''}–${ch.rows[ch.rows.length - 1]?.no ?? ''}`
     delete (ch as SheetChapter & { _no?: number })._no
   }
   const info = BOOK_PART[book]
@@ -123,9 +124,9 @@ export function buildBookSheetSpec(book: GrammarBookKey, bookName: string, quest
   if (first) {
     first.newPage = true
     first.badge = info?.badge ?? bookName
-    const cFrom = sorted[0]?.chapterNo
-    const cTo = sorted[sorted.length - 1]?.chapterNo
-    first.headline = `${info?.part ?? bookName} ・ 第${cFrom}章〜第${cTo}章 ・ 全${total}問`
+    const last = chapters[chapters.length - 1]!
+    const range = first === last ? first.label : `${first.label}〜${last.label}`
+    first.headline = `${info?.part ?? bookName} ・ ${range} ・ 全${total}問`
   }
   return {
     title: 'Scramble 英文法・語法',

@@ -1021,9 +1021,13 @@ export interface GrammarQuestion {
   id: number
   book: GrammarBookKey
   no: number
+  /** 教材上の番号の表記（発音・アクセントの「発音-1」など。無ければ no を出す） */
+  noLabel: string | null
   chapterNo: number
   chapter: string
   theme: number
+  /** Theme 名（発音の「Point 1」・特別編の「特別編1 基本5文型」など。無ければ「Theme n」） */
+  themeLabel: string | null
   format: GrammarFormat
   formatLabel: string
   importance: string | null
@@ -1035,6 +1039,8 @@ export interface GrammarQuestion {
   answerIndex: number | null
   /** choice: 正解の語句 / error: 訂正（a → b） / order: 完成文 / fill: 正解（生の表記） */
   answerText: string | null
+  /** 教材どおりの完成文（発音・アクセントは発音記号つきの語。無ければ問題文と正解から組む） */
+  completed: string | null
   /** fill: 空所ごとの正答候補 / order: [[括弧内を並べた正答]] */
   answers: string[][] | null
   answerNote: string | null
