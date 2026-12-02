@@ -129,7 +129,9 @@ const parentLabel = computed(() => NAV.find((n) => n.route === parentRoute.value
 function goBack() {
   const parent = parentRoute.value
   if (!parent) return
-  if (window.history.state?.back === router.resolve({ name: parent }).fullPath) router.back()
+  // 直前の画面が親（クエリ違いも含む。間違いノートの一覧 ?book= など）なら履歴を戻る
+  const back = typeof window.history.state?.back === 'string' ? window.history.state.back.split('?')[0] : null
+  if (back === router.resolve({ name: parent }).path) router.back()
   else router.push({ name: parent })
 }
 
@@ -234,7 +236,7 @@ async function logout() {
 
         <div ref="scrollEl" class="scroll app-scroll">
           <PullIndicator v-if="isTouch" :pull="pull" :trigger="pullTrigger" :refreshing="refreshing" />
-          <div ref="contentEl" class="content" :class="{ m: isMobile, wide: !!route.meta.wide, edge: !!route.meta.fullscreen, full: fullscreen }">
+          <div ref="contentEl" class="content" :class="{ m: isMobile, wide: !!route.meta.wide, edge: !!route.meta.fullscreen, full: fullscreen }" :style="!isMobile && typeof route.meta.wide === 'number' ? { width: `${route.meta.wide}%` } : undefined">
             <router-view v-slot="{ Component }">
               <component :is="Component" :key="route.fullPath + '#' + refreshKey" :class="pageAnim" />
             </router-view>
@@ -480,7 +482,7 @@ async function logout() {
 .content.m {
   padding: 18px max(16px, env(safe-area-inset-right)) calc(26px + env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
 }
-/* 計画表など横に広く使う画面: 横幅 98%（スマホは全幅のまま） */
+/* 計画表など横に広く使う画面: 横幅 98%（スマホは全幅のまま）。meta.wide に数値を渡すとその %（間違いノート 95 など） */
 .content.wide:not(.m) {
   max-width: none;
   width: 98%;

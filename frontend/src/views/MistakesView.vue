@@ -9,7 +9,7 @@
  * 「今日の復習」は、忘却曲線で期限が来たページを本をまたいでまとめて解く。
  */
 import { computed, onMounted, reactive, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import ActionMenu, { type ActionMenuItem } from '@/components/ActionMenu.vue'
 import AuthImage from '@/components/AuthImage.vue'
 import HelpTip from '@/components/HelpTip.vue'
@@ -26,6 +26,7 @@ import { useUiStore } from '@/stores/ui'
 import type { MistakeDeck, MistakeMastery, MistakeNoteDetail, MistakeNoteSummary, MistakeReviewState } from '@/types'
 
 const router = useRouter()
+const route = useRoute()
 const ui = useUiStore()
 
 const notes = ref<MistakeNoteSummary[]>([])
@@ -54,7 +55,7 @@ type ShelfMode = 'deck' | 'category'
 const mode = ref<ShelfMode>((localStorage.getItem('sm_mn_shelf') as ShelfMode | null) ?? 'deck')
 watch(mode, (m) => {
   localStorage.setItem('sm_mn_shelf', m)
-  book.value = null
+  if (book.value && book.value.startsWith(m === 'deck' ? 'c' : 'd')) closeBook()
 })
 
 /** 本（デッキ 1 つ、または 科目 × 大分類 1 つ） */
@@ -132,16 +133,42 @@ const dueNotes = computed(() => notes.value.filter((n) => !n.hidden && n.review.
 /** 分類別のときに本棚から外れる「その他」のページ数 */
 const otherCount = computed(() => notes.value.filter((n) => n.subjectId === OTHER_SUBJECT).length)
 
-/** 開いている本（本のキー。本棚を切り替えると閉じる） */
+/**
+ * 開いている本（本のキー）。URL の ?book= に持つので、画面更新や編集画面から戻ったときも同じ本の一覧に戻る
+ * （本棚に戻るのは「本棚」ボタン、または本棚の切り替え）
+ */
 const book = ref<string | null>(null)
+/** 本の中の絞り込み（科目・大分類・中分類・小分類・定着度）。本を開いたときに戻す */
+const filter = reactive({ subject: 'all' as string, majorId: 0, midId: 0, studyItemId: 0, mastery: 'all' as MasteryFilter })
 const openBook = computed(() => allBooks.value.find((b) => b.key === book.value) ?? null)
-function open(b: Book) {
-  book.value = b.key
+/** この本の一覧に戻ってこられるように、編集・追加の画面へ渡すクエリ */
+const bookQuery = computed(() => (book.value ? { book: book.value } : {}))
+watch(
+  () => route.query.book,
+  (v) => {
+    const key = typeof v === 'string' && v ? v : null
+    if (key === book.value) return
+    book.value = key
+    // 本のキーの先頭（d=デッキ / c=分類）に合わせて本棚の表示も切り替える
+    if (key) mode.value = key.startsWith('c') ? 'category' : 'deck'
+    resetFilter()
+  },
+  { immediate: true },
+)
+function resetFilter() {
+  filter.majorId = 0
   filter.midId = 0
   filter.studyItemId = 0
   filter.subject = 'all'
   filter.mastery = 'all'
+}
+function open(b: Book) {
   if (b.kind === 'deck') localStorage.setItem('sm_mn_cat', JSON.stringify({ ...(safeJson(localStorage.getItem('sm_mn_cat')) as object), deckId: b.deckId ?? 0 }))
+  router.replace({ query: { ...route.query, book: b.key } })
+}
+function closeBook() {
+  const { book: _omit, ...rest } = route.query
+  router.replace({ query: rest })
 }
 function safeJson(s: string | null): unknown {
   try {
@@ -251,7 +278,6 @@ function onDeckMenu(b: Book, key: string) {
 // ================================================================
 // 本の中（ページの一覧）
 // ================================================================
-const filter = reactive({ subject: 'all' as string, midId: 0, studyItemId: 0, mastery: 'all' as MasteryFilter })
 /** 定着度ごとの件数（開いている本の中） */
 const masteryCounts = computed(() => {
   const c: Record<string, number> = { all: 0, mastered: 0, unsure: 0, unmastered: 0, none: 0 }
@@ -288,30 +314,49 @@ const subjectTabs = computed(() => {
   }
   return out
 })
-/** 分類の本の中: 中分類 → 小分類で絞る */
-const midChips = computed(() => {
-  if (openBook.value?.kind !== 'category') return []
-  const out: { id: number; name: string; count: number }[] = []
-  for (const n of openBook.value.notes) {
-    const id = n.midId ?? 0
-    const t = out.find((x) => x.id === id)
+function pickSubject(key: string) {
+  filter.subject = key
+  filter.majorId = 0
+  filter.midId = 0
+  filter.studyItemId = 0
+}
+/** 選んだ科目の中のページ（デッキの本。分類の本は科目が 1 つなので全部） */
+const inSubject = computed(() => (openBook.value?.notes ?? []).filter((n) => filter.subject === 'all' || String(n.subjectId ?? 0) === filter.subject))
+type Chip = { id: number; name: string; count: number }
+function countBy(list: MistakeNoteSummary[], id: (n: MistakeNoteSummary) => number, name: (n: MistakeNoteSummary) => string): Chip[] {
+  const out: Chip[] = []
+  for (const n of list) {
+    const t = out.find((x) => x.id === id(n))
     if (t) t.count++
-    else out.push({ id, name: n.midName ?? '（中分類なし）', count: 1 })
+    else out.push({ id: id(n), name: name(n), count: 1 })
   }
   return out
-})
-const subChips = computed(() => {
-  if (openBook.value?.kind !== 'category' || !filter.midId) return []
-  const out: { id: number; name: string; count: number }[] = []
-  for (const n of openBook.value.notes) {
-    if ((n.midId ?? 0) !== filter.midId) continue
-    const id = n.studyItemId ?? 0
-    const t = out.find((x) => x.id === id)
-    if (t) t.count++
-    else out.push({ id, name: n.studyItemName ?? '（小分類なし）', count: 1 })
-  }
+}
+/** デッキの本の中: 大分類で絞る（分類の本は大分類が 1 つなので出さない。2 つ以上あるときだけ） */
+const majorChips = computed(() => {
+  if (openBook.value?.kind !== 'deck') return []
+  const out = countBy(inSubject.value, (n) => n.majorId ?? 0, (n) => n.majorName ?? '（大分類なし）')
   return out.length > 1 ? out : []
 })
+/** 中分類で絞る（分類の本は全部出す。デッキの本は選んだ科目・大分類の中で 2 つ以上あるときだけ） */
+const midChips = computed(() => {
+  if (!openBook.value) return []
+  const base = inSubject.value.filter((n) => filter.majorId === 0 || (n.majorId ?? 0) === filter.majorId)
+  const out = countBy(base, (n) => n.midId ?? 0, (n) => n.midName ?? '（中分類なし）')
+  return openBook.value.kind === 'category' || out.length > 1 ? out : []
+})
+/** 選んだ中分類の中の小分類（2 つ以上あるときだけ） */
+const subChips = computed(() => {
+  if (!openBook.value || !filter.midId) return []
+  const base = inSubject.value.filter((n) => (n.midId ?? 0) === filter.midId && (filter.majorId === 0 || (n.majorId ?? 0) === filter.majorId))
+  const out = countBy(base, (n) => n.studyItemId ?? 0, (n) => n.studyItemName ?? '（小分類なし）')
+  return out.length > 1 ? out : []
+})
+function pickMajor(id: number) {
+  filter.majorId = id
+  filter.midId = 0
+  filter.studyItemId = 0
+}
 function pickMid(id: number) {
   filter.midId = id
   filter.studyItemId = 0
@@ -320,6 +365,7 @@ const visible = computed(() =>
   (openBook.value?.notes ?? []).filter(
     (n) =>
       (filter.subject === 'all' || String(n.subjectId ?? 0) === filter.subject) &&
+      (filter.majorId === 0 || (n.majorId ?? 0) === filter.majorId) &&
       (filter.midId === 0 || (n.midId ?? 0) === filter.midId) &&
       (filter.studyItemId === 0 || (n.studyItemId ?? 0) === filter.studyItemId) &&
       matchMastery(n, filter.mastery),
@@ -359,11 +405,11 @@ function reviewLabel(r: MistakeReviewState): { text: string; cls: string } {
 
 // ---- 行の操作 ----
 function edit(n: MistakeNoteSummary) {
-  router.push({ name: 'mistake-edit', params: { id: n.id } })
+  router.push({ name: 'mistake-edit', params: { id: n.id }, query: bookQuery.value })
 }
 function addNote() {
   const b = openBook.value
-  router.push({ name: 'mistake-new', query: b?.kind === 'deck' && b.deckId ? { deck: String(b.deckId) } : undefined })
+  router.push({ name: 'mistake-new', query: { ...bookQuery.value, ...(b?.kind === 'deck' && b.deckId ? { deck: String(b.deckId) } : {}) } })
 }
 async function toggleHidden(n: MistakeNoteSummary) {
   try {
@@ -713,7 +759,7 @@ async function exportPdf() {
     <template v-else>
       <div class="top">
         <div class="ttl book-ttl">
-          <button class="back" @click="book = null">
+          <button class="back" @click="closeBook()">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7" /></svg>本棚
           </button>
           <span class="book-chip" :style="{ background: openBook.color, color: textOn(openBook.color) }">{{ openBook.kind === 'deck' ? 'デッキ' : openBook.sub }}</span>
@@ -746,10 +792,15 @@ async function exportPdf() {
           <button class="chip" :class="{ on: filter.mastery === 'none' }" @click="filter.mastery = 'none'">未設定<span class="cnt">{{ masteryCounts.none }}</span></button>
         </div>
         <div v-if="openBook.kind === 'deck' && subjectTabs.length > 1" class="tabs">
-          <button class="tab" :class="{ on: filter.subject === 'all' }" @click="filter.subject = 'all'">すべて<span class="cnt">{{ openBook.count }}</span></button>
-          <button v-for="t in subjectTabs" :key="t.key" class="tab" :class="{ on: filter.subject === t.key }" :style="{ '--c': t.color ?? '#5b6b8c' }" @click="filter.subject = t.key">
+          <button class="tab" :class="{ on: filter.subject === 'all' }" @click="pickSubject('all')">すべて<span class="cnt">{{ openBook.count }}</span></button>
+          <button v-for="t in subjectTabs" :key="t.key" class="tab" :class="{ on: filter.subject === t.key }" :style="{ '--c': t.color ?? '#5b6b8c' }" @click="pickSubject(t.key)">
             <span class="dot"></span>{{ t.name }}<span class="cnt">{{ t.count }}</span>
           </button>
+        </div>
+        <div v-if="majorChips.length" class="chips">
+          <span class="chips-label">大分類</span>
+          <button class="chip" :class="{ on: filter.majorId === 0 }" @click="pickMajor(0)">すべて</button>
+          <button v-for="m in majorChips" :key="m.id" class="chip" :class="{ on: filter.majorId === m.id }" @click="pickMajor(m.id)">{{ m.name }}<span class="cnt">{{ m.count }}</span></button>
         </div>
         <div v-if="midChips.length" class="chips">
           <span class="chips-label">中分類</span>

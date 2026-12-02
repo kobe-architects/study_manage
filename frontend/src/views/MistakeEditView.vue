@@ -19,6 +19,10 @@ import { useUiStore } from '@/stores/ui'
 import type { MistakeDeck, MistakeLayout, MistakeLayoutItem, MistakeMastery, MistakeNoteDetail } from '@/types'
 
 const route = useRoute()
+/** 一覧（MistakesView）で開いていた本のキー。戻るときに同じ本の一覧へ戻す */
+function listQuery(): Record<string, string> {
+  return typeof route.query.book === 'string' && route.query.book ? { book: route.query.book } : {}
+}
 const router = useRouter()
 const ui = useUiStore()
 const study = useStudyStore()
@@ -165,7 +169,7 @@ async function load() {
     }
   } catch {
     ui.notify('間違いノートが見つかりません')
-    router.replace({ name: 'mistakes' })
+    router.replace({ name: 'mistakes', query: listQuery() })
   } finally {
     loading.value = false
   }
@@ -289,7 +293,7 @@ async function setProblem(file: Blob) {
       await mistakeApi.update(created.id, { layout: next })
       ui.notify('問題を登録しました。以後の変更は自動で保存されます')
       // URL を編集画面に切り替える（保存済みの内容を読み直す）
-      router.replace({ name: 'mistake-edit', params: { id: created.id } })
+      router.replace({ name: 'mistake-edit', params: { id: created.id }, query: listQuery() })
       return
     }
     const img = await mistakeApi.addImage(note.value.id, blob, 'problem')
@@ -518,7 +522,7 @@ onBeforeUnmount(() => unblock.forEach((f) => f()))
     <template v-else>
       <!-- ヘッダー: 左端に一覧、中央に道具（MistakeCanvas が Teleport で出す。はみ出す分は横スクロール）、右端に項目の表示切替 -->
       <div class="top">
-        <button class="back" @click="router.push({ name: 'mistakes' })">
+        <button class="back" @click="router.push({ name: 'mistakes', query: listQuery() })">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7" /></svg>一覧
         </button>
         <div ref="toolsEl" class="tools-slot"></div>
