@@ -317,7 +317,7 @@ const revealed = ref(false)
 const selected = ref<number | null>(null)
 const inputVal = ref('')
 const choicesShown = ref(false) // 4択の段階表示
-/** 消去法: 選択肢をタップすると取り消し線（もう一度で戻る）。残り 1 つになったら「回答」で解答（記録しない一時的な印。ユーザー指示 2026-12-01） */
+/** 消去法: 選択肢の本文をタップすると取り消し線（もう一度で戻る。記録しない一時的な印）。回答は左の番号ボタン（ユーザー指示 2026-12-02） */
 const struck = ref<Set<number>>(new Set())
 function toggleStrike(i: number) {
   if (revealed.value) return
@@ -325,11 +325,6 @@ function toggleStrike(i: number) {
   if (n.has(i)) n.delete(i)
   else n.add(i)
   struck.value = n
-}
-const remainingChoices = computed(() => (displayed.value?.choices ?? []).map((_, i) => i).filter((i) => !struck.value.has(i)))
-function answerRemaining() {
-  if (revealed.value || remainingChoices.value.length !== 1) return
-  answerChoice(remainingChoices.value[0]!)
 }
 const explainOpen = ref(false) // 「解説」モーダル
 
@@ -706,10 +701,7 @@ function onQuizKey(e: KeyboardEvent) {
     nextQ()
   } else if (!revealed.value && quizType.value === 'choice' && /^[1-5]$/.test(e.key)) {
     if (!choicesShown.value) choicesShown.value = true
-    else toggleStrike(Number(e.key) - 1)
-  } else if (!revealed.value && quizType.value === 'choice' && choicesShown.value && e.key === 'Enter') {
-    e.preventDefault()
-    answerRemaining()
+    else answerChoice(Number(e.key) - 1)
   }
 }
 onBeforeUnmount(() => {
@@ -986,26 +978,24 @@ function toggleSec(id: number) {
           <template v-if="quizType === 'choice'">
             <button v-if="!choicesShown" class="reveal-btn" @click="choicesShown = true">選択肢を表示</button>
             <div v-else style="display: flex; flex-direction: column; gap: 8px">
-              <!-- 消去法: タップで取り消し線（もう一度で戻る）。残り 1 つになったら下の「回答」 -->
-              <button
-                v-for="(c, i) in displayed.choices"
-                :key="i"
-                class="choice"
-                :class="{ struck: !revealed && struck.has(i), sel: !revealed && remainingChoices.length === 1 && remainingChoices[0] === i }"
-                :style="{
-                  border: '1.5px solid ' + (revealed ? (c.isCorrect ? '#9ed4b3' : i === selected ? '#f0b8be' : '#e3e6ea') : !revealed && remainingChoices.length === 1 && remainingChoices[0] === i ? '#3b50cc' : '#e3e6ea'),
-                  background: revealed ? (c.isCorrect ? '#eaf7ef' : i === selected ? '#fdeef0' : '#fff') : !revealed && struck.has(i) ? '#f6f7f9' : '#fff',
-                  color: (revealed && !c.isCorrect && i !== selected) || (!revealed && struck.has(i)) ? '#9aa1ab' : '#1c2024',
-                }"
-                @click="revealed ? undefined : toggleStrike(i)"
-              >
-                <span class="dm" style="font-weight: 700; color: #9aa1ab">{{ 'ABCD'[i] }}</span>
-                <span class="choice-text" style="flex: 1">{{ c.meaning }}</span>
-                <span style="font-weight: 700">{{ revealed ? (c.isCorrect ? '○' : i === selected ? '×' : '') : '' }}</span>
-              </button>
-              <div v-if="!revealed" class="choice-answer-row">
-                <span class="choice-answer-hint">{{ remainingChoices.length === 1 ? '残った選択肢で回答します' : '違うと思う選択肢をタップして消していき、残り 1 つにしてください' }}</span>
-                <button type="button" class="choice-answer" :disabled="remainingChoices.length !== 1" @click="answerRemaining">回答</button>
+              <!-- 左の番号ボタンで回答、選択肢の本文をタップで取り消し線（消去法） -->
+              <div v-for="(c, i) in displayed.choices" :key="i" class="choice-row">
+                <button type="button" class="choice-num" :class="{ ok: revealed && c.isCorrect, ng: revealed && !c.isCorrect && i === selected }" :disabled="revealed" :aria-label="`${'①②③④⑤'[i]} で回答`" @click="answerChoice(i)">{{ '①②③④⑤'[i] }}</button>
+                <button
+                  type="button"
+                  class="choice"
+                  :class="{ struck: !revealed && struck.has(i) }"
+                  :style="{
+                    border: '1.5px solid ' + (revealed ? (c.isCorrect ? '#9ed4b3' : i === selected ? '#f0b8be' : '#e3e6ea') : '#e3e6ea'),
+                    background: revealed ? (c.isCorrect ? '#eaf7ef' : i === selected ? '#fdeef0' : '#fff') : struck.has(i) ? '#f6f7f9' : '#fff',
+                    color: (revealed && !c.isCorrect && i !== selected) || (!revealed && struck.has(i)) ? '#9aa1ab' : '#1c2024',
+                  }"
+                  :title="revealed ? undefined : 'タップで取り消し線（消去法）'"
+                  @click="revealed ? undefined : toggleStrike(i)"
+                >
+                  <span class="choice-text" style="flex: 1">{{ c.meaning }}</span>
+                  <span style="font-weight: 700">{{ revealed ? (c.isCorrect ? '○' : i === selected ? '×' : '') : '' }}</span>
+                </button>
               </div>
             </div>
           </template>
@@ -1379,38 +1369,56 @@ button.vstat.due:disabled .due-go {
   cursor: pointer;
   text-align: left;
 }
-.choice-answer-row {
+/* 選択肢の行: 左の番号ボタン（タップで回答）＋選択肢の本文（タップで取り消し線）。ユーザー指示 2026-12-02 */
+.choice-row {
   display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 10px;
-  margin-top: 2px;
+  align-items: stretch;
+  gap: 6px;
+  min-width: 0;
 }
-.choice-answer-hint {
-  flex: 1;
-  font-size: 11.5px;
-  color: var(--faint);
-  line-height: 1.4;
-}
-.choice-answer {
-  min-width: 120px;
-  padding: 11px 22px;
-  border: none;
+.choice-num {
+  flex-shrink: 0;
+  width: 46px;
+  min-height: 46px;
+  border: 1.5px solid #c9d2e6;
   border-radius: 12px;
-  background: #1c2024;
-  color: #fff;
-  font-size: 14px;
+  background: #f3f6fd;
+  color: #2b3fb0;
+  font-size: 19px;
   font-weight: 700;
+  line-height: 1;
   cursor: pointer;
   font-family: inherit;
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
-.choice-answer:disabled {
-  background: #e3e6ea;
-  color: #9aa1ab;
+.choice-num.on {
+  background: #3b50cc;
+  border-color: #3b50cc;
+  color: #fff;
+}
+.choice-num.ok {
+  background: #eaf7ef;
+  border-color: #9ed4b3;
+  color: #1f7a45;
+}
+.choice-num.ng {
+  background: #fdeef0;
+  border-color: #f0b8be;
+  color: #c0444f;
+}
+.choice-num:disabled {
   cursor: default;
 }
-.choice.sel {
-  font-weight: 700;
+.choice-num:not(.ok):not(.ng):disabled {
+  background: #fff;
+  border-color: #e3e6ea;
+  color: #b4bac3;
+}
+.choice-row .choice {
+  flex: 1;
+  min-width: 0;
 }
 .choice.struck .choice-text {
   text-decoration: line-through;

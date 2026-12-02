@@ -7,8 +7,8 @@
  *   意味→表現（ja2en）  … 囲みの行ごとに、意味を見て英語の表現を 4 つから選ぶ（囲み 1 つが 1 枚のカード）
  *   表現→意味（en2ja）  … 囲みの行ごとに、表現を見て意味を 4 つから選ぶ
  *   問題（image）        … 例題の画像を見て解き、小問ごとに答えを 4 つから選ぶ。「詳細を表示」で解説の画像
- * 4 択は消去法で答える: 違うと思う選択肢をタップすると取り消し線（もう一度タップで戻る）、残り 1 つになると「回答」で解答
- * （ユーザー指示 2026-12-01。取り消し線は一時的な印で記録しない）。
+ * 4 択: 左の番号ボタン（①〜④）をタップで回答（小問が 1 つならそのまま解答、複数なら全部選んで「解答」）。
+ * 選択肢の本文をタップすると消去法の取り消し線（もう一度で戻る。一時的な印で記録しない）。ユーザー指示 2026-12-02
  * 全小問が正解のときだけ正解。4 択にできないカード（和訳の無い例文・表だけの囲み・答えが読めなかった問題）は
  * 従来どおり「答えを見る」→ ○／× の自己判定（○／× は画面下部の固定領域 #qf-fixed に Teleport）。
  * 数学の例題（問題）には、問題の下に手書きの計算メモ（ScratchPad。保存しない）を出す。
@@ -19,6 +19,7 @@ import CardImageEditor from '@/components/CardImageEditor.vue'
 import ScratchPad from '@/components/ScratchPad.vue'
 import { cardsApi, type CardImageState } from '@/api/cards'
 import { blankParts, blankText, buildSubQuestions, normalizeText, type SubQuestion } from '@/lib/cardChoices'
+import { CIRCLED } from '@/lib/grammar'
 import { speak } from '@/lib/design'
 import { haptic } from '@/lib/native'
 import type { CardItem, CardMode } from '@/types'
@@ -54,11 +55,10 @@ const selfJudge = computed(() => subs.value === null)
 
 const isMath = computed(() => it.value.kind === 'problem')
 
-/** 消去法: 選択肢をタップすると取り消し線（小問ごと。もう一度で戻る。解答すると消える。記録はしない） */
+/** 消去法: 選択肢の本文をタップすると取り消し線（小問ごと。もう一度で戻る。解答すると消える。記録はしない） */
 const struck = ref<Set<string>>(new Set())
 const strikeKey = (s: SubQuestion, opt: string) => `${s.key}|${opt}`
 const isStruck = (s: SubQuestion, opt: string) => struck.value.has(strikeKey(s, opt))
-const remaining = (s: SubQuestion) => s.options.filter((o) => !isStruck(s, o))
 function toggleStrike(s: SubQuestion, opt: string) {
   if (answered.value) return
   const n = new Set(struck.value)
@@ -68,15 +68,8 @@ function toggleStrike(s: SubQuestion, opt: string) {
   struck.value = n
   haptic()
 }
-/** 小問ごとの答え = 取り消していない残り 1 つの選択肢（残りが 2 つ以上なら未確定） */
-const picked = computed<Record<string, string>>(() => {
-  const out: Record<string, string> = {}
-  for (const s of subs.value ?? []) {
-    const r = remaining(s)
-    if (r.length === 1) out[s.key] = r[0]!
-  }
-  return out
-})
+/** 小問ごとの答え（左の番号ボタンで選ぶ） */
+const picked = ref<Record<string, string>>({})
 /** 解説（詳細）の画像の編集（生徒ごとの差し替え） */
 const editing = ref(false)
 function onImageSaved(state: CardImageState) {
@@ -125,6 +118,7 @@ function reset() {
   peeked.value = false
   gaveUp.value = false
   showDetail.value = false
+  picked.value = {}
   struck.value = new Set()
   editing.value = false
   emit('canSubmit', false)
@@ -135,6 +129,13 @@ onMounted(reset)
 const allPicked = computed(() => !!subs.value && subs.value.every((s) => !!picked.value[s.key]))
 watch(allPicked, (v) => emit('canSubmit', v))
 
+/** 番号ボタン: その小問の答えにする。小問が 1 つならそのまま解答（複数なら全部選んでから「解答」） */
+function pick(s: SubQuestion, opt: string) {
+  if (answered.value) return
+  picked.value = { ...picked.value, [s.key]: opt }
+  haptic()
+  if ((subs.value?.length ?? 0) === 1) submit()
+}
 function isRight(s: SubQuestion, opt: string): boolean {
   return normalizeText(opt) === normalizeText(s.answer)
 }
@@ -185,8 +186,14 @@ const notes = computed(() => (it.value.kind === 'example' ? (it.value.extra?.not
 const notesJa = computed(() => (it.value.kind === 'example' ? (it.value.extra?.notesJa ?? []) : []))
 /** 囲みの見出し（セクション名から番号を除く） */
 const boxTitle = computed(() => (it.value.section ?? '').replace(/^\d+\.\d+\s*/, ''))
+/** 番号ボタンの色（選択中・正解・不正解） */
+const numClass = (s: SubQuestion, opt: string) => ({
+  on: !answered.value && picked.value[s.key] === opt,
+  ok: answered.value && isRight(s, opt),
+  ng: answered.value && picked.value[s.key] === opt && !isRight(s, opt),
+})
 const optionClass = (s: SubQuestion, opt: string) => ({
-  on: picked.value[s.key] === opt && !answered.value,
+  on: false,
   struck: !answered.value && isStruck(s, opt),
   ok: answered.value && isRight(s, opt),
   ng: answered.value && picked.value[s.key] === opt && !isRight(s, opt),
@@ -218,7 +225,10 @@ function longOptions(s: SubQuestion): boolean {
         <div v-for="s in subs" :key="s.key" class="cq-sub">
           <div class="cq-sub-head"><span v-if="s.label" class="cq-sub-lab dm">{{ s.label }}</span><span class="cq-sub-q">答えを選んでください</span></div>
           <div class="cq-opts" :class="{ one: longOptions(s) }">
-            <button v-for="o in s.options" :key="o" class="cq-opt dm" :class="optionClass(s, o)" :disabled="answered" @click="toggleStrike(s, o)">{{ o }}</button>
+            <div v-for="(o, oi) in s.options" :key="o" class="cq-row">
+              <button type="button" class="cq-num" :class="numClass(s, o)" :disabled="answered" :aria-label="`${CIRCLED[oi]} で回答`" @click="pick(s, o)">{{ CIRCLED[oi] }}</button>
+              <button type="button" class="cq-opt dm" :class="optionClass(s, o)" :disabled="answered" :title="answered ? undefined : 'タップで取り消し線（消去法）'" @click="toggleStrike(s, o)">{{ o }}</button>
+            </div>
           </div>
         </div>
         <p v-if="it.extra?.partial" class="cq-hint">※ 読み取れた小問だけ 4 択です。残りの小問は「詳細を表示」の解説で確認してください。</p>
@@ -248,7 +258,10 @@ function longOptions(s: SubQuestion): boolean {
           <span class="cq-sub-q" :class="{ dm: mode === 'en2ja' }" @click="mode === 'en2ja' && speak(s.prompt ?? '')">{{ s.prompt }}</span>
         </div>
         <div class="cq-opts" :class="{ one: longOptions(s) }">
-          <button v-for="o in s.options" :key="o" class="cq-opt" :class="optionClass(s, o)" :disabled="answered" @click="toggleStrike(s, o)">{{ o }}</button>
+          <div v-for="(o, oi) in s.options" :key="o" class="cq-row">
+              <button type="button" class="cq-num" :class="numClass(s, o)" :disabled="answered" :aria-label="`${CIRCLED[oi]} で回答`" @click="pick(s, o)">{{ CIRCLED[oi] }}</button>
+              <button type="button" class="cq-opt" :class="optionClass(s, o)" :disabled="answered" :title="answered ? undefined : 'タップで取り消し線（消去法）'" @click="toggleStrike(s, o)">{{ o }}</button>
+            </div>
         </div>
       </div>
       <div v-if="answered" class="cq-ansbox">
@@ -280,7 +293,10 @@ function longOptions(s: SubQuestion): boolean {
       <div v-for="s in subs" :key="s.key" class="cq-sub">
         <div v-if="s.label" class="cq-sub-head"><span class="cq-sub-lab dm">{{ s.label }}</span><span class="cq-sub-q">に入る語句</span></div>
         <div class="cq-opts" :class="{ one: longOptions(s) }">
-          <button v-for="o in s.options" :key="o" class="cq-opt dm" :class="optionClass(s, o)" :disabled="answered" @click="toggleStrike(s, o)">{{ o }}</button>
+          <div v-for="(o, oi) in s.options" :key="o" class="cq-row">
+              <button type="button" class="cq-num" :class="numClass(s, o)" :disabled="answered" :aria-label="`${CIRCLED[oi]} で回答`" @click="pick(s, o)">{{ CIRCLED[oi] }}</button>
+              <button type="button" class="cq-opt dm" :class="optionClass(s, o)" :disabled="answered" :title="answered ? undefined : 'タップで取り消し線（消去法）'" @click="toggleStrike(s, o)">{{ o }}</button>
+            </div>
         </div>
       </div>
       <AuthImage v-if="answered && it.hasAnswerImage" :src="cardsApi.imageUrl(it.id, 'answer', it.iv)" class="cq-img sm" alt="教材" />
@@ -297,7 +313,10 @@ function longOptions(s: SubQuestion): boolean {
       <div v-for="s in subs" :key="s.key" class="cq-sub">
         <div class="cq-sub-head"><span class="cq-sub-q">正しい和訳を選んでください</span></div>
         <div class="cq-opts one">
-          <button v-for="o in s.options" :key="o" class="cq-opt" :class="optionClass(s, o)" :disabled="answered" @click="toggleStrike(s, o)">{{ o }}</button>
+          <div v-for="(o, oi) in s.options" :key="o" class="cq-row">
+              <button type="button" class="cq-num" :class="numClass(s, o)" :disabled="answered" :aria-label="`${CIRCLED[oi]} で回答`" @click="pick(s, o)">{{ CIRCLED[oi] }}</button>
+              <button type="button" class="cq-opt" :class="optionClass(s, o)" :disabled="answered" :title="answered ? undefined : 'タップで取り消し線（消去法）'" @click="toggleStrike(s, o)">{{ o }}</button>
+            </div>
         </div>
       </div>
       <AuthImage v-if="answered && it.hasAnswerImage" :src="cardsApi.imageUrl(it.id, 'answer', it.iv)" class="cq-img sm" alt="教材" />
@@ -319,12 +338,6 @@ function longOptions(s: SubQuestion): boolean {
         <AuthImage v-if="it.hasAnswerImage" :src="cardsApi.imageUrl(it.id, 'answer', it.iv)" class="cq-img sm" alt="教材" />
       </div>
     </template>
-
-    <!-- ============ 回答（4 択）: 違うと思う選択肢をタップして消し、残り 1 つになったら回答 ============ -->
-    <div v-if="subs && !answered" class="cq-answer-row">
-      <span class="cq-answer-hint">{{ allPicked ? '残った選択肢で回答します' : '違うと思う選択肢をタップして消していき、残り 1 つにしてください' }}</span>
-      <button class="cq-answer" :disabled="!allPicked" @click="submit">回答</button>
-    </div>
 
     <!-- ============ 解答後 ============ -->
     <div v-if="answered && result" class="cq-reveal">
@@ -596,35 +609,56 @@ function longOptions(s: SubQuestion): boolean {
   border-color: #e3e6ea;
   font-weight: 400;
 }
-.cq-answer-row {
+/* 選択肢の行: 左の番号ボタン（タップで回答）＋選択肢の本文（タップで取り消し線）。ユーザー指示 2026-12-02 */
+.cq-row {
   display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 10px;
-  margin-top: 14px;
+  align-items: stretch;
+  gap: 6px;
+  min-width: 0;
 }
-.cq-answer-hint {
-  flex: 1;
-  font-size: 11.5px;
-  color: var(--faint);
-  line-height: 1.4;
-}
-.cq-answer {
-  min-width: 120px;
-  padding: 11px 22px;
-  border: none;
+.cq-num {
+  flex-shrink: 0;
+  width: 46px;
+  min-height: 46px;
+  border: 1.5px solid #c9d2e6;
   border-radius: 12px;
-  background: #1c2024;
-  color: #fff;
-  font-size: 14px;
+  background: #f3f6fd;
+  color: #2b3fb0;
+  font-size: 19px;
   font-weight: 700;
+  line-height: 1;
   cursor: pointer;
   font-family: inherit;
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
-.cq-answer:disabled {
-  background: #e3e6ea;
-  color: #9aa1ab;
+.cq-num.on {
+  background: #3b50cc;
+  border-color: #3b50cc;
+  color: #fff;
+}
+.cq-num.ok {
+  background: #eaf7ef;
+  border-color: #9ed4b3;
+  color: #1f7a45;
+}
+.cq-num.ng {
+  background: #fdeef0;
+  border-color: #f0b8be;
+  color: #c0444f;
+}
+.cq-num:disabled {
   cursor: default;
+}
+.cq-num:not(.ok):not(.ng):disabled {
+  background: #fff;
+  border-color: #e3e6ea;
+  color: #b4bac3;
+}
+.cq-row .cq-opt {
+  flex: 1;
+  min-width: 0;
 }
 .cq-imgedit {
   display: flex;
