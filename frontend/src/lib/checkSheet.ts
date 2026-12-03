@@ -1,7 +1,7 @@
 // 学習記録「チェックシート」（印刷用 HTML）の共通ビルダー。
 // スクランブル英文法・語法の付属チェックシート（Theme｜連番｜形式｜区分｜1回目〜5回目）と同じ体裁で、
 // 回数欄には解いた日付を入れる（正解=黒・不正解=赤・あいまい=青）。英単語帳（鉄壁・LEAP basic）も同じ部品で出す。
-// A4 縦 1 ページに 2 段組み。行の高さを固定し、段ごとの行数で自分でページを割る（印刷でも画面でも同じ割り付けになる）。
+// 用紙は A4 縦 2 段（既定）・A4 縦 1 段（スクランブル）・A4 横 1 段（英単語）。行の高さを固定し、段ごとの行数で自分でページを割る（印刷でも画面でも同じ割り付けになる）。
 import { openPrintHtml } from '@/lib/printList'
 
 /** 0=不正解（赤） 1=正解（黒） 2=あいまい（青。正解だったが自信がない） */
@@ -63,8 +63,8 @@ export interface SheetSpec {
   /** 1 段に入る行数（章見出しは 2 行分） */
   capacity?: number
   accent?: string
-  /** 用紙: portrait2 = A4 縦 2 段（既定）/ landscape1 = A4 横 1 段（回数欄を 30 回ぶん並べる英単語用） */
-  layout?: 'portrait2' | 'landscape1'
+  /** 用紙: portrait2 = A4 縦 2 段（既定）/ portrait1 = A4 縦 1 段（回数欄を 20 回ぶん並べるスクランブル用）/ landscape1 = A4 横 1 段（回数欄を 30 回ぶん並べる英単語用） */
+  layout?: 'portrait2' | 'portrait1' | 'landscape1'
   /** 回数欄の表し方: date = 解いた日付（既定。生徒用）/ symbol = ○（正解・黒）△（あいまい・青）×（不正解・赤）（講師の画面表示用。日付は出さない） */
   markMode?: 'date' | 'symbol'
   /** 印刷ボタンを出さない（画面に埋め込んで表示するとき） */
@@ -103,17 +103,20 @@ export function attachRecordMarks(spec: SheetSpec, data: SheetMarks): SheetSpec 
 
 const ROW_MM = 5.6
 const CHAPTER_UNITS = 2
-/** 1 段の幅（mm）: A4 縦は 幅 210 − 左右余白 9×2 − 段の間 5 を 2 で割る。A4 横 1 段は 297 − 18 */
+/** 1 段の幅（mm）: A4 縦 2 段は 幅 210 − 左右余白 9×2 − 段の間 5 を 2 で割る。A4 縦 1 段は 210 − 18、A4 横 1 段は 297 − 18 */
 function colMm(spec: SheetSpec): number {
-  return spec.layout === 'landscape1' ? 297 - 18 : (210 - 18 - 5) / 2
+  if (spec.layout === 'landscape1') return 297 - 18
+  return spec.layout === 'portrait1' ? 210 - 18 : (210 - 18 - 5) / 2
 }
 function colsPerPage(spec: SheetSpec): number {
-  return spec.layout === 'landscape1' ? 1 : 2
+  return spec.layout === 'landscape1' || spec.layout === 'portrait1' ? 1 : 2
 }
 /** 回数欄 1 つの最小幅（mm）。小さい文字（5.2pt）で「11/22」が入る幅 */
 const MARK_MIN_MM = 5.6
 /** 回数欄がこの幅（mm）より狭いときは小さい文字にする（6pt の「11/22」が入らない） */
 const MARK_TIGHT_MM = 7.4
+/** 狭い回数欄のうち、この幅（mm）以上あれば日付だけ少し大きい文字にする（5.8pt の「11/22」が入る） */
+const MARK_SNUG_MM = 6.8
 
 function esc(s: string | number | null | undefined): string {
   return String(s ?? '')
@@ -278,7 +281,7 @@ function renderColumn(spec: SheetSpec, blocks: Block[], markCount: number, markW
     body.push(`<tr>${tds.join('')}</tr>`)
   })
 
-  return `<table class="t${markWidth < MARK_TIGHT_MM ? ' tight' : ''}"><colgroup>${colgroup.join('')}</colgroup><thead><tr>${head.join('')}</tr></thead><tbody>${body.join('')}</tbody></table>`
+  return `<table class="t${markWidth < MARK_TIGHT_MM ? (markWidth >= MARK_SNUG_MM ? ' tight snug' : ' tight') : ''}"><colgroup>${colgroup.join('')}</colgroup><thead><tr>${head.join('')}</tr></thead><tbody>${body.join('')}</tbody></table>`
 }
 
 export function buildCheckSheetHtml(spec: SheetSpec): string {
@@ -360,6 +363,7 @@ export function buildCheckSheetHtml(spec: SheetSpec): string {
   .t td.no { text-align: right; font-size: 8.2pt; font-weight: 700; }
   .t td.mk { text-align: center; font-size: 6pt; font-weight: 700; padding: 0 0.5mm; border-left: 0.2mm solid #e3e3e3; letter-spacing: -0.02em; text-overflow: clip; }
   .t.tight td.mk { font-size: 5.2pt; padding: 0 0.25mm; letter-spacing: -0.04em; }
+  .t.snug td.mk { font-size: 5.8pt; }
   .t td.mk.sym { padding: 0; letter-spacing: 0; }
   .t td.mk.sym svg { display: block; width: 3.8mm; height: 3.8mm; margin: 0 auto; }
   .t.tight td.mk.sym svg { width: 3.2mm; height: 3.2mm; }

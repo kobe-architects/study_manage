@@ -1,10 +1,14 @@
 // 英文法・語法（スクランブル）の学習記録チェックシート。
 // 付属のチェックシート PDF（docs/other/Scramble英文法語法_…_連番版.pdf）と同じ並び（章 → Theme → 連番・形式・区分）で、
 // 回数欄に解いた日付を入れる（正解=黒・不正解=赤・あいまい=青）。構造データは data/scrambleSheet.ts。
+// 用紙は A4 縦 1 段: 左に単元（Theme・連番・形式・区分）、右に 20 回ぶんの回数欄（21 回以上は新しい方から）。
 import { type SheetChapter, type SheetMark, type SheetRow, type SheetSpec, openCheckSheet } from '@/lib/checkSheet'
 import { SHEET_CHAPTERS, SHEET_QUESTIONS, SHEET_THEMES } from '@/data/scrambleSheet'
 import { chapterParts, themeText } from '@/lib/grammar'
 import type { GrammarBookKey, GrammarQuestion } from '@/types'
+
+/** スクランブルのシートの用紙と回数欄の数 */
+const SHEET_LAYOUT = { layout: 'portrait1', markCount: 20 } satisfies Partial<SheetSpec>
 
 /** API の marks（連番 → [[日付, 0|1|2], ...]） */
 export type GrammarMarks = Record<string, [string, 0 | 1 | 2][]>
@@ -73,6 +77,7 @@ export function buildGrammarSheetSpec(marks: GrammarMarks, name: string, outputD
       { label: '区分', width: 13.5 },
     ],
     chapters,
+    ...SHEET_LAYOUT,
     ...extra,
   }
 }
@@ -97,6 +102,9 @@ const BOOK_PART: Partial<Record<GrammarBookKey, { badge: string; part: string }>
  */
 export function buildBookSheetSpec(book: GrammarBookKey, bookName: string, questions: GrammarQuestion[], marks: GrammarMarks, name: string, outputDate: string, extra: Partial<SheetSpec> = {}): SheetSpec {
   const sorted = questions.slice().sort((a, b) => a.chapterNo - b.chapterNo || a.no - b.no)
+  // 区分（重要度）が 1 つも無い問題集（発音・アクセント／読解・作文）は区分の列を出さず、その分を「アクセント-1」などの番号か Theme 名に回す
+  const hasTags = sorted.some((q) => q.importance)
+  const hasNoLabel = sorted.some((q) => q.noLabel)
   const chapters: SheetChapter[] = []
   for (const q of sorted) {
     let ch = chapters[chapters.length - 1]
@@ -109,7 +117,7 @@ export function buildBookSheetSpec(book: GrammarBookKey, bookName: string, quest
     }
     ch.rows.push({
       no: q.noLabel || q.no,
-      cells: [q.formatLabel || '', { html: tagsHtml(q.importance ?? '') }],
+      cells: hasTags ? [q.formatLabel || '', { html: tagsHtml(q.importance ?? '') }] : [q.formatLabel || ''],
       marks: toMarks(marks[String(q.no)]),
       group: q.theme ? { key: String(q.theme), title: themeText(q) } : undefined,
     })
@@ -132,14 +140,15 @@ export function buildBookSheetSpec(book: GrammarBookKey, bookName: string, quest
     title: 'Scramble 英文法・語法',
     name,
     note: `出力日 ${outputDate}`,
-    groupColumn: { label: 'Theme', width: 16 },
+    groupColumn: { label: 'Theme', width: hasTags || hasNoLabel ? 15.5 : 29 },
     noLabel: '連番',
-    noWidth: 8,
+    noWidth: hasNoLabel ? 24.5 : 8,
     columns: [
-      { label: '形式', width: 11 },
-      { label: '区分', width: 13.5 },
+      { label: '形式', width: hasTags ? 14 : 11 },
+      ...(hasTags ? [{ label: '区分', width: 13.5 }] : []),
     ],
     chapters,
+    ...SHEET_LAYOUT,
     ...extra,
   }
 }
