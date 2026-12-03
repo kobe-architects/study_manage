@@ -22,11 +22,11 @@ const emit = defineEmits<{
   retest: [q: QuizSummary]
 }>()
 
-type StatusKey = 'all' | 'assigned' | 'overdue' | 'partial' | 'submitted' | 'graded'
+type StatusKey = 'all' | 'assigned' | 'overdue' | 'partial' | 'submitted' | 'review' | 'graded'
 type PeriodKey = 'all' | 'week' | 'month' | 'quarter'
 type SortKey = 'created' | 'due' | 'rateAsc' | 'rateDesc'
 
-const DEFAULT_STATUS: Exclude<StatusKey, 'all'>[] = props.role === 'tutor' ? ['submitted', 'partial', 'assigned', 'overdue'] : ['assigned', 'partial', 'overdue']
+const DEFAULT_STATUS: Exclude<StatusKey, 'all'>[] = props.role === 'tutor' ? ['submitted', 'review', 'partial', 'assigned', 'overdue'] : ['assigned', 'partial', 'overdue']
 const filter = reactive<{ status: Exclude<StatusKey, 'all'>[]; book: string; period: PeriodKey; q: string; sort: SortKey }>({
   status: [...DEFAULT_STATUS],
   book: '',
@@ -35,9 +35,11 @@ const filter = reactive<{ status: Exclude<StatusKey, 'all'>[]; book: string; per
   sort: 'created',
 })
 
-/** 行の表示上のステータス（未提出のうち期限切れは overdue） */
+/** 自己採点つきで提出され「先生に添削をお願いする」が付いたもの（講師側では採点・添削済みではなく添削対象として扱う） */
+const isReview = (q: QuizSummary) => q.status === 'graded' && q.reviewRequested
+/** 行の表示上のステータス（未提出のうち期限切れは overdue。講師側は添削依頼を review に分ける） */
 function statusOf(q: QuizSummary): Exclude<StatusKey, 'all'> {
-  if (q.status === 'graded') return 'graded'
+  if (q.status === 'graded') return props.role === 'tutor' && isReview(q) ? 'review' : 'graded'
   if (q.status === 'submitted') return 'submitted'
   if (q.status === 'partial') return 'partial'
   return q.overdue ? 'overdue' : 'assigned'
@@ -47,10 +49,11 @@ const STATUS_LABEL = computed<Record<Exclude<StatusKey, 'all'>, string>>(() => (
   overdue: '期限切れ',
   partial: '分割提出中',
   submitted: props.role === 'tutor' ? '採点・添削待ち' : '提出済み',
+  review: '添削依頼',
   graded: '採点・添削済み',
 }))
-/** 絞り込みチップの並び（生徒側は「提出済み」の絞りは出さない） */
-const STATUS_ORDER = computed<Exclude<StatusKey, 'all'>[]>(() => (props.role === 'tutor' ? ['submitted', 'partial', 'assigned', 'overdue', 'graded'] : ['assigned', 'partial', 'overdue', 'graded']))
+/** 絞り込みチップの並び（生徒側は「提出済み」「添削依頼」の絞りは出さない） */
+const STATUS_ORDER = computed<Exclude<StatusKey, 'all'>[]>(() => (props.role === 'tutor' ? ['submitted', 'review', 'partial', 'assigned', 'overdue', 'graded'] : ['assigned', 'partial', 'overdue', 'graded']))
 function toggleStatus(k: Exclude<StatusKey, 'all'>) {
   const i = filter.status.indexOf(k)
   if (i >= 0) filter.status.splice(i, 1)
@@ -77,7 +80,7 @@ const partIndex = computed(() => {
 })
 
 const counts = computed(() => {
-  const c: Record<Exclude<StatusKey, 'all'>, number> = { assigned: 0, overdue: 0, partial: 0, submitted: 0, graded: 0 }
+  const c: Record<Exclude<StatusKey, 'all'>, number> = { assigned: 0, overdue: 0, partial: 0, submitted: 0, review: 0, graded: 0 }
   for (const q of props.quizzes) c[statusOf(q)]++
   return c
 })
@@ -145,7 +148,7 @@ function quizLabel(q: QuizSummary): string {
 
 // ---- 操作ボタン。主操作は常にボタン、その他はタブレット・スマホでは「操作」メニューにまとめる ----
 const compact = computed(() => viewportWidth.value <= 900)
-type ActionKey = 'pdf' | 'remove' | 'edit' | 'grade' | 'resubmit' | 'retest'
+type ActionKey = 'pdf' | 'remove' | 'edit' | 'grade' | 'resubmit' | 'retest' | 'result'
 function secondary(q: QuizSummary): (ActionMenuItem & { key: ActionKey })[] {
   const pdf = { key: 'pdf' as const, label: '問題PDF' }
   if (props.role === 'owner') {
@@ -161,6 +164,8 @@ function secondary(q: QuizSummary): (ActionMenuItem & { key: ActionKey })[] {
   }
   const remove = { key: 'remove' as const, label: '削除', danger: true }
   if (q.status === 'submitted' || q.status === 'partial') return [pdf, remove]
+  // 添削依頼（自己採点つき）は主操作が「採点・添削する」
+  if (isReview(q)) return [{ key: 'result', label: '結果を見る' }, pdf, remove]
   if (q.status === 'graded') return [{ key: 'grade', label: '採点・添削' }, { key: 'retest', label: '再テスト' }, pdf, remove]
   return [{ key: 'edit', label: '編集' }, pdf, remove]
 }
@@ -171,6 +176,7 @@ function onAction(q: QuizSummary, key: string) {
   else if (key === 'grade') emit('grade', q)
   else if (key === 'resubmit') emit('capture', q)
   else if (key === 'retest') emit('retest', q)
+  else if (key === 'result') emit('result', q)
 }
 
 // ---- コメント（講師のメモ・生徒の一言）のポップオーバー ----
@@ -332,6 +338,8 @@ function dueClass(q: QuizSummary): string {
                   </template>
                   <template v-else>
                     <button v-if="q.status === 'submitted'" class="btn primary" @click="emit('grade', q)">採点・添削する</button>
+                    <!-- 添削依頼: 生徒が自己採点つきで提出し、先生の添削を求めているもの -->
+                    <button v-else-if="isReview(q)" class="btn primary" title="生徒が自己採点した上で添削を依頼しています。採点・添削を完了すると先生の得点・添削に置き換わります" @click="emit('grade', q)">採点・添削する</button>
                     <!-- 分割提出中: 提出済みのページだけ先に採点・添削できる（完了は全ページの提出後） -->
                     <button v-else-if="q.status === 'partial'" class="btn primary" @click="emit('grade', q)">先に採点・添削</button>
                     <button v-else-if="q.status === 'graded'" class="btn primary" @click="emit('result', q)">結果を見る</button>
@@ -348,6 +356,8 @@ function dueClass(q: QuizSummary): string {
                   <span class="badge" :class="statusOf(q)">{{ STATUS_LABEL[statusOf(q)] }}</span>
                   <span v-if="q.selfCreated" class="badge self" title="生徒が自分で出題した小テスト">自己出題</span>
                   <span v-if="q.status === 'graded' && q.selfGraded" class="badge self">自己採点</span>
+                  <!-- 生徒側: 添削依頼は「採点・添削済み」のまま、依頼中であることを添える -->
+                  <span v-if="role === 'owner' && isReview(q)" class="badge review" title="先生に添削をお願いしています。先生が採点・添削を完了すると先生の得点・添削に置き換わります">添削依頼中</span>
                   <!-- 再テスト: 前回（元の小テスト）の得点率を添える。元の小テストには再テストの回数 -->
                   <span v-if="q.retestOfId" class="badge retest" :title="q.retestPrev ? `前回 ${q.retestPrev.score} / ${q.retestPrev.maxScore}点（${q.retestPrev.rate}%）` : '再テスト'">再テスト<template v-if="q.retestPrev">（前回 {{ q.retestPrev.rate }}%）</template></span>
                   <span v-if="q.retestCount" class="badge sub" title="この小テストから再テストを出題済み">再テスト {{ q.retestCount }}回</span>
@@ -477,6 +487,10 @@ function dueClass(q: QuizSummary): string {
 .st.submitted {
   --c: #2e4a8f;
   --bg: #e8eefb;
+}
+.st.review {
+  --c: #a8326f;
+  --bg: #fde8f1;
 }
 .st.graded {
   --c: #2f7a4f;
@@ -710,6 +724,11 @@ function dueClass(q: QuizSummary): string {
 .badge.graded {
   background: #e6f5ec;
   color: #2f7a4f;
+}
+.badge.review {
+  background: #fde8f1;
+  color: #a8326f;
+  margin-left: 4px;
 }
 .badge.sub {
   background: #fff4e5;

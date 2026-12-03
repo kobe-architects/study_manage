@@ -566,6 +566,8 @@ class QuizController extends Controller
      *   「提出済み」にはならず、採点・添削の完了もできない。全ページがそろった時点で submitted になる。
      *   自己採点は分割提出では使えない（全ページ提出時のみ）。
      * 自己採点済み（selfGraded）の場合は得点・満点を保存してそのまま graded にする（講師の採点・添削を待たずに結果・分析へ反映）。
+     *   同じ小テストに自己採点できない問題（記述など）が混在するときは reviewRequested=true（先生に添削をお願いする）を付けられる。
+     *   graded のままだが review_requested を立て、講師側では「添削依頼」として添削対象に表示する（講師が完了すると外れる）。
      * 講師が完了した採点・添削は再提出できないが、自己採点のみのものは撮り直し・点数の修正のために再提出できる。
      */
     public function submit(Request $request, Quiz $quiz): JsonResponse
@@ -575,6 +577,7 @@ class QuizController extends Controller
         $data = $request->validate([
             'partial' => ['nullable', 'boolean'],
             'selfGraded' => ['nullable', 'boolean'],
+            'reviewRequested' => ['nullable', 'boolean'],
             'score' => ['nullable', 'integer', 'min:0', 'max:100000'],
             'maxScore' => ['nullable', 'integer', 'min:1', 'max:100000'],
             'note' => ['nullable', 'string', 'max:500'],
@@ -583,6 +586,8 @@ class QuizController extends Controller
         ]);
         $partial = (bool) ($data['partial'] ?? false);
         $selfGraded = (bool) ($data['selfGraded'] ?? false);
+        // 先生に添削をお願いする（自己採点つきの提出のときだけ意味を持つ。再提出のたびに生徒の指定で上書き）
+        $reviewRequested = $selfGraded && (bool) ($data['reviewRequested'] ?? false);
         $pageCount = $quiz->pages()->count();
         $answered = $quiz->pages()->whereNotNull('answer_path')->count();
         $missing = $pageCount - $answered;
@@ -607,22 +612,23 @@ class QuizController extends Controller
         $newlySubmitted = $quiz->pages()->whereNotNull('answer_path')->whereNull('submitted_at')->update(['submitted_at' => now()]);
 
         if ($partial) {
-            $quiz->update(['status' => Quiz::STATUS_PARTIAL, 'submitted_at' => null, 'graded_at' => null, 'submit_note' => $note]);
+            $quiz->update(['status' => Quiz::STATUS_PARTIAL, 'submitted_at' => null, 'graded_at' => null, 'review_requested' => false, 'submit_note' => $note]);
         } elseif ($selfGraded) {
             abort_if(! isset($data['score'], $data['maxScore']), 422, '自己採点の得点・満点を入力してください。');
             abort_if($data['score'] > $data['maxScore'], 422, '得点が満点を超えています。');
             $quiz->update([
                 'status' => Quiz::STATUS_GRADED, 'submitted_at' => now(), 'graded_at' => now(),
-                'self_graded' => true, 'score' => $data['score'], 'max_score' => $data['maxScore'], 'submit_note' => $note,
+                'self_graded' => true, 'review_requested' => $reviewRequested,
+                'score' => $data['score'], 'max_score' => $data['maxScore'], 'submit_note' => $note,
             ]);
         } elseif ($quiz->self_graded) {
             // 自己採点していたものを通常の提出（講師の採点待ち）に戻す
             $quiz->update([
                 'status' => Quiz::STATUS_SUBMITTED, 'submitted_at' => now(), 'graded_at' => null,
-                'self_graded' => false, 'score' => null, 'max_score' => null, 'submit_note' => $note,
+                'self_graded' => false, 'review_requested' => false, 'score' => null, 'max_score' => null, 'submit_note' => $note,
             ]);
         } else {
-            $quiz->update(['status' => Quiz::STATUS_SUBMITTED, 'submitted_at' => now(), 'submit_note' => $note]);
+            $quiz->update(['status' => Quiz::STATUS_SUBMITTED, 'submitted_at' => now(), 'review_requested' => false, 'submit_note' => $note]);
         }
 
         // 出題した講師へ LINE 通知（連携時のみ）
@@ -636,13 +642,14 @@ class QuizController extends Controller
         } elseif ($selfGraded) {
             $rate = (int) round($data['score'] / $data['maxScore'] * 100);
             $message = "{$studentName}さんが小テスト「{$quiz->title}」（{$part}）を自己採点して提出しました。\n"
-                ."得点 {$data['score']} / {$data['maxScore']}点（{$rate}%）\n".$noteLine;
+                ."得点 {$data['score']} / {$data['maxScore']}点（{$rate}%）\n".$noteLine
+                .($reviewRequested ? '添削の依頼があります。自己採点できない問題の添削をお願いします。' : '');
         } else {
             $message = "{$studentName}さんが小テスト「{$quiz->title}」（{$part}）を提出しました。\n".$noteLine.'採点・添削をお願いします。';
         }
         if ($quiz->created_by === $quiz->user_id) {
-            // 自己出題は通知しない（ユーザー指示 2026-12-01）。ただし「先生への一言」を書いたときだけは、先生あての言葉なので担当の講師たちへ送る
-            if ($note !== null) {
+            // 自己出題は通知しない（ユーザー指示 2026-12-01）。ただし「先生への一言」を書いたときと添削の依頼を付けたときは、先生あてなので担当の講師たちへ送る
+            if ($note !== null || $reviewRequested) {
                 $this->notifyTutors($quiz->user, $message);
             }
         } else {
@@ -653,6 +660,7 @@ class QuizController extends Controller
             'id' => $quiz->id,
             'status' => $quiz->status,
             'selfGraded' => $quiz->self_graded,
+            'reviewRequested' => $quiz->review_requested,
             'submittedPageCount' => $answered,
             'pageCount' => $pageCount,
         ]]);
@@ -735,8 +743,11 @@ class QuizController extends Controller
         abort_if($quiz->status === Quiz::STATUS_PARTIAL, 422, '分割提出中です。全ページが提出されてから完了できます。');
         abort_if($quiz->score === null || $quiz->max_score === null, 422, '採点（得点・満点）が未入力です。');
 
-        // 講師が完了した採点で自己採点を上書きする（生徒が自分で添削して完了したときは「自己採点」のまま）
-        $quiz->update(['status' => Quiz::STATUS_GRADED, 'graded_at' => now(), 'self_graded' => ! $request->user()->isTutor()]);
+        // 講師が完了した採点で自己採点を上書きする（生徒が自分で添削して完了したときは「自己採点」のまま）。添削の依頼は講師の完了で外れる
+        $quiz->update([
+            'status' => Quiz::STATUS_GRADED, 'graded_at' => now(), 'self_graded' => ! $request->user()->isTutor(),
+            'review_requested' => $request->user()->isTutor() ? false : $quiz->review_requested,
+        ]);
 
         // LINE 通知（連携時のみ）。講師が完了すれば生徒へ。生徒が自分で完了したとき（自己出題）は通知しない（ユーザー指示 2026-12-01）
         $scoreText = "（{$quiz->score} / {$quiz->max_score}点）";
@@ -872,7 +883,7 @@ class QuizController extends Controller
         $userId = $this->targetUserId($request);
         $all = Quiz::with(['book:id,title,subject_id', 'book.subject:id,name,sort_order,color_vivid'])
             ->where('user_id', $userId)
-            ->get(['id', 'title', 'status', 'graded_at', 'max_score_per_page', 'score', 'max_score', 'self_graded', 'resource_book_id']);
+            ->get(['id', 'title', 'status', 'graded_at', 'max_score_per_page', 'score', 'max_score', 'self_graded', 'review_requested', 'resource_book_id']);
         $graded = $all->where('status', Quiz::STATUS_GRADED)
             ->filter(fn (Quiz $q) => $q->score !== null && $q->max_score !== null && $q->max_score > 0)
             ->sortBy(fn (Quiz $q) => ($q->graded_at?->timestamp ?? 0) * 100000 + $q->id)
@@ -1055,6 +1066,8 @@ class QuizController extends Controller
                 'assignedCount' => $all->where('status', Quiz::STATUS_ASSIGNED)->count(),
                 'partialCount' => $all->where('status', Quiz::STATUS_PARTIAL)->count(),
                 'submittedCount' => $all->where('status', Quiz::STATUS_SUBMITTED)->count(),
+                // 自己採点つきで提出され、先生の添削を待っているもの（添削依頼）
+                'reviewCount' => $all->where('status', Quiz::STATUS_GRADED)->where('review_requested', true)->count(),
                 'gradedCount' => $graded->count(),
                 'pageCount' => $pages->count(),
                 'score' => $sum,
@@ -1373,6 +1386,8 @@ class QuizController extends Controller
             'rate' => $graded && $max > 0 && $sum !== null ? (int) round($sum / $max * 100) : null,
             // 生徒が提出時に自己採点したもの（得点は生徒の入力）
             'selfGraded' => (bool) $q->self_graded,
+            // 自己採点つきの提出で「先生に添削をお願いする」が付いたもの（講師側では添削対象として表示。講師が完了すると false）
+            'reviewRequested' => (bool) $q->review_requested,
             'submitNote' => $q->submit_note,
             // 採点（得点・満点）の入力状態（講師の採点画面用）
             'scoreEntered' => $q->score !== null && $q->max_score !== null,

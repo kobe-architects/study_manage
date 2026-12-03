@@ -209,6 +209,8 @@ async function load(keepIdx = true) {
 }
 /** 分割提出中（提出済みのページだけ先に採点・添削できる。完了は全ページの提出後） */
 const partial = computed(() => quiz.value?.status === 'partial')
+/** 添削依頼: 生徒が自己採点つきで提出し「先生に添削をお願いする」を付けたもの。採点・添削済みのままだが、やり直さずにそのまま添削して完了できる */
+const review = computed(() => quiz.value?.status === 'graded' && !!quiz.value.reviewRequested)
 
 async function loadAnswer() {
   if (answerUrl.value) URL.revokeObjectURL(answerUrl.value)
@@ -514,8 +516,8 @@ async function downloadResult() {
     <aside class="rail rail-r">
       <div class="card status-card">
         <div class="status-line">
-          <span class="chip" :class="quiz.status">{{ quiz.status === 'graded' ? '採点・添削済み' : quiz.status === 'submitted' ? '採点・添削待ち' : partial ? `分割提出中 ${quiz.submittedPageCount}/${quiz.pageCount}` : '未提出' }}</span>
-          <span v-if="quiz.selfGraded" class="chip self" title="生徒が提出時に自己採点した得点です。「やり直す」で講師の採点・添削に置き換えられます">自己採点</span>
+          <span class="chip" :class="review ? 'review' : quiz.status">{{ review ? '添削依頼' : quiz.status === 'graded' ? '採点・添削済み' : quiz.status === 'submitted' ? '採点・添削待ち' : partial ? `分割提出中 ${quiz.submittedPageCount}/${quiz.pageCount}` : '未提出' }}</span>
+          <span v-if="quiz.selfGraded" class="chip self" :title="review ? '生徒が自己採点した上で添削を依頼しています。そのまま添削・採点して完了すると講師の採点・添削に置き換わります' : '生徒が提出時に自己採点した得点です。「やり直す」で講師の採点・添削に置き換えられます'">自己採点</span>
           <span class="total">
             <template v-if="scoreEntered"><b :style="{ color: rateColor(scoreRate) }">{{ scoreForm.score }}</b> / {{ scoreForm.maxScore }}点（{{ scoreRate }}%）</template>
             <template v-else>採点未入力</template>
@@ -537,9 +539,10 @@ async function downloadResult() {
           <div class="score-hint">満点の初期値はページ満点の合計（英単語テストは出題数）です。自由に変更できます。</div>
         </div>
         <div class="status-btns">
-          <button v-if="quiz.status !== 'graded'" class="btn primary" :disabled="quiz.status === 'assigned' || partial" :title="partial ? '全ページが提出されると完了できます' : undefined" @click="finish">採点・添削を完了</button>
+          <button v-if="quiz.status !== 'graded' || review" class="btn primary" :disabled="quiz.status === 'assigned' || partial" :title="partial ? '全ページが提出されると完了できます' : undefined" @click="finish">採点・添削を完了</button>
           <div v-if="partial" class="partial-hint">分割提出中です。提出済みのページは先に添削・コメントできます。全ページが提出されると完了できます。</div>
-          <button v-if="quiz.status === 'graded'" class="btn" @click="reopen">やり直す</button>
+          <div v-if="review" class="review-hint">生徒が自己採点した上で添削を依頼しています（自己採点できない問題が混在）。添削・採点して「完了」すると、生徒の自己採点は講師の採点・添削に置き換わります。</div>
+          <button v-if="quiz.status === 'graded' && !review" class="btn" @click="reopen">やり直す</button>
           <button v-if="quiz.status === 'graded'" class="btn" title="同じ問題で新しい小テストを出題する（回答・添削は引き継がない）" @click="retestOpen = true">再テストを出題</button>
           <button v-if="quiz.status === 'graded'" class="btn" @click="downloadResult">採点・添削済みPDF</button>
           <button v-if="hasVocab" class="btn" @click="downloadAnswers">英単語 解答PDF</button>
@@ -1217,6 +1220,15 @@ async function downloadResult() {
 .chip.self {
   background: #efe9fb;
   color: #5b3fa0;
+}
+.chip.review {
+  background: #fde8f1;
+  color: #a8326f;
+}
+.review-hint {
+  font-size: 11px;
+  line-height: 1.5;
+  color: #a8326f;
 }
 .total {
   font-size: 11.5px;

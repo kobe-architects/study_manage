@@ -44,11 +44,13 @@ const readyCount = computed(() => pages.value.filter((p) => shots.value.has(p.id
 const canPartial = computed(() => !hasAll.value && pages.value.some((p) => shots.value.has(p.id) || (p.hasAnswer && !p.submitted)))
 const isPartialQuiz = computed(() => props.quiz.status === 'partial')
 
-// 自己採点: チェックして得点・満点を入力すると、先生の採点を待たずに採点済みとして登録される
-const selfGrade = reactive<{ on: boolean; score: number | null; maxScore: number | null }>({
+// 自己採点: チェックして得点・満点を入力すると、先生の採点を待たずに採点済みとして登録される。
+// review（先生に添削をお願いする）は自己採点できない問題（記述など）が混在するとき。講師側で「添削依頼」として添削対象になる
+const selfGrade = reactive<{ on: boolean; score: number | null; maxScore: number | null; review: boolean }>({
   on: props.quiz.selfGraded,
   score: props.quiz.selfGraded ? props.quiz.enteredScore : null,
   maxScore: props.quiz.enteredMaxScore ?? props.quiz.defaultMaxScore ?? null,
+  review: props.quiz.selfGraded && props.quiz.reviewRequested,
 })
 const selfGradeValid = computed(
   () => selfGrade.score !== null && selfGrade.maxScore !== null && selfGrade.maxScore > 0 && selfGrade.score >= 0 && selfGrade.score <= selfGrade.maxScore,
@@ -253,8 +255,15 @@ async function submit(partial = false) {
       await quizApi.uploadAnswer(props.quiz.id, p.id, s.blob)
       progress.value.done++
     }
-    const res = await quizApi.submit(props.quiz.id, withSelfGrade ? { score: selfGrade.score!, maxScore: selfGrade.maxScore! } : null, submitNote.value.trim() || null, timesPayload.value, partial)
+    const res = await quizApi.submit(
+      props.quiz.id,
+      withSelfGrade ? { score: selfGrade.score!, maxScore: selfGrade.maxScore!, reviewRequested: selfGrade.review } : null,
+      submitNote.value.trim() || null,
+      timesPayload.value,
+      partial,
+    )
     if (res.status === 'partial') ui.notify(`${res.submittedPageCount} / ${res.pageCount} ページを先に提出しました（残りは後から提出できます）`)
+    else if (withSelfGrade && selfGrade.review) ui.notify('自己採点つきで提出し、先生に添削をお願いしました')
     else ui.notify(withSelfGrade ? '自己採点つきで提出しました' : '回答を提出しました')
     emit('submitted')
   } catch (e: unknown) {
@@ -382,10 +391,16 @@ onBeforeUnmount(() => {
           <span class="sg-unit">点</span>
           <span v-if="selfRate !== null" class="sg-rate" :style="{ background: rateColor(selfRate) }">{{ selfRate }}%</span>
         </div>
+        <!-- 自己採点できない問題（記述など）が混在するとき: 先生の添削対象にする -->
+        <label v-if="selfGrade.on" class="sg-toggle sg-review">
+          <input v-model="selfGrade.review" type="checkbox" />
+          <span>先生に添削をお願いする</span>
+          <HelpTip text="記述問題など自分で採点できない問題があるときにチェックします。&#10;自己採点の得点はそのまま結果に反映され、先生側では「添削依頼」として表示されます。&#10;先生が採点・添削を完了すると、先生の得点・添削に置き換わります。" />
+        </label>
       </div>
       <div class="controls">
         <button class="btn ghost" @click="goto(0)">最初から撮り直す</button>
-        <button v-if="hasAll" class="btn primary" @click="submit(false)">{{ selfGrade.on ? '自己採点して提出' : '提出する' }}</button>
+        <button v-if="hasAll" class="btn primary" @click="submit(false)">{{ selfGrade.on ? (selfGrade.review ? '自己採点して提出（添削依頼）' : '自己採点して提出') : '提出する' }}</button>
         <!-- 全ページそろっていないときは、撮影済みのページだけ先に出す分割提出 -->
         <button v-else class="btn primary" :disabled="!canPartial" @click="submit(true)">{{ readyCount }} / {{ pages.length }} ページを先に提出</button>
       </div>
@@ -492,6 +507,14 @@ onBeforeUnmount(() => {
   width: 17px;
   height: 17px;
   accent-color: #5b7cff;
+}
+.sg-review {
+  flex-basis: 100%;
+  font-weight: 500;
+  color: #ffd9a8;
+}
+.sg-review input {
+  accent-color: #e0a04a;
 }
 .sg-inputs {
   display: inline-flex;

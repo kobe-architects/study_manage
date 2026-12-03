@@ -285,6 +285,7 @@ const commentOpen = ref(true)
         </template>
         <span v-else class="max">未採点</span>
         <span v-if="quiz.selfGraded" class="self-chip">自己採点</span>
+        <span v-if="quiz.selfGraded && quiz.reviewRequested" class="self-chip review" title="先生に添削をお願いしています">添削依頼中</span>
       </div>
       <HelpTip align="right" text="ピンチ・ホイール・ダブルタップで拡大／縮小&#10;拡大中はドラッグで移動&#10;左右スワイプ・← → キーでページ切替&#10;Esc で閉じる" />
       <button class="rv-x" aria-label="閉じる" @click="emit('close')">×</button>
@@ -427,6 +428,10 @@ const commentOpen = ref(true)
   font-size: 11.5px;
   font-weight: 700;
   align-self: center;
+}
+.self-chip.review {
+  background: #fde8f1;
+  color: #a8326f;
 }
 .self-chip {
   margin-left: 6px;

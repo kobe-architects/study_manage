@@ -602,6 +602,8 @@ export interface QuizSummary {
   rate: number | null
   /** 生徒が提出時に自己採点したもの（得点は生徒の入力。講師が採点・添削を完了すると false に戻る） */
   selfGraded: boolean
+  /** 自己採点つきの提出で「先生に添削をお願いする」を付けたもの。採点・添削済みのままだが講師側では添削対象（添削依頼）として出す。講師が完了すると false */
+  reviewRequested: boolean
   /** 提出時の生徒からの一言（任意。講師への LINE 通知に含まれる） */
   submitNote: string | null
   /** 採点（得点・満点）が入力済みか。enteredScore / enteredMaxScore は入力値そのもの（講師の採点画面用） */
@@ -787,6 +789,8 @@ export interface QuizStats {
     /** 分割提出中 */
     partialCount: number
     submittedCount: number
+    /** 自己採点つきで提出され、先生の添削を待っているもの（添削依頼） */
+    reviewCount: number
     gradedCount: number
     pageCount: number
     score: number

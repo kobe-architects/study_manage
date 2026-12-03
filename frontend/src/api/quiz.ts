@@ -253,17 +253,18 @@ export const quizApi = {
 
   /**
    * 提出。自己採点済みなら得点・満点を、先生への一言（任意）があれば note を、ページごとの回答時間（分）を times で一緒に送る。
+   * 自己採点つきのときは reviewRequested（先生に添削をお願いする）を付けられる（自己採点できない問題が混在するとき。講師側で添削対象になる）。
    * partial=true は分割提出（撮影済みのページだけ先に提出。全ページがそろうまで「分割提出中」。自己採点は不可）。
    */
   async submit(
     quizId: number,
-    selfGrade?: { score: number; maxScore: number } | null,
+    selfGrade?: { score: number; maxScore: number; reviewRequested?: boolean } | null,
     note?: string | null,
     times: Record<number, number> = {},
     partial = false,
-  ): Promise<{ status: QuizStatus; submittedPageCount: number; pageCount: number }> {
+  ): Promise<{ status: QuizStatus; selfGraded: boolean; reviewRequested: boolean; submittedPageCount: number; pageCount: number }> {
     const { data } = await client.post(`/quizzes/${quizId}/submit`, {
-      ...(selfGrade ? { selfGraded: true, score: selfGrade.score, maxScore: selfGrade.maxScore } : { selfGraded: false }),
+      ...(selfGrade ? { selfGraded: true, score: selfGrade.score, maxScore: selfGrade.maxScore, reviewRequested: !!selfGrade.reviewRequested } : { selfGraded: false }),
       note: note ?? null,
       times,
       partial,

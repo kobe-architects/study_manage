@@ -23,7 +23,10 @@ const multi = computed(() => props.parts.length > 1)
 
 const status = computed(() => groupStatus(props.parts, props.role))
 const overdue = computed(() => props.parts.some((q) => q.overdue))
+/** 自己採点つきで提出され「先生に添削をお願いする」が付いたもの（講師側では添削対象） */
+const isReview = (q: QuizSummary) => q.status === 'graded' && q.reviewRequested
 const chip = computed(() => {
+  if (status.value === 'graded' && props.role === 'tutor' && props.parts.some(isReview)) return { label: '添削依頼', cls: 'review' }
   if (status.value === 'graded') return { label: '採点・添削済み', cls: 'graded' }
   if (status.value === 'submitted') return { label: props.role === 'tutor' ? '採点・添削待ち' : '提出済み', cls: 'submitted' }
   if (status.value === 'partial') return { label: '分割提出中', cls: 'partial' }
@@ -32,6 +35,7 @@ const chip = computed(() => {
 })
 
 function partChip(q: QuizSummary): { label: string; cls: string } {
+  if (isReview(q)) return { label: props.role === 'tutor' ? '添削依頼' : '添削依頼中', cls: 'review' }
   if (q.status === 'graded') return { label: '採点・添削済み', cls: 'graded' }
   if (q.status === 'submitted') return { label: props.role === 'tutor' ? '採点・添削待ち' : '提出済み', cls: 'submitted' }
   if (q.status === 'partial') return { label: '分割提出中', cls: 'partial' }
@@ -92,6 +96,7 @@ function fmt(d: string | null): string {
           <span v-if="q.status === 'submitted' && q.submittedAt">提出 {{ fmt(q.submittedAt) }}</span>
           <span v-if="q.status === 'graded' && q.gradedAt">{{ q.selfGraded ? '自己採点' : '採点・添削' }} {{ fmt(q.gradedAt) }}</span>
           <span v-if="q.status === 'graded' && q.selfGraded" class="pchip self">自己採点</span>
+          <span v-if="isReview(q)" class="pchip review">{{ role === 'tutor' ? '添削依頼' : '添削依頼中' }}</span>
           <span v-if="q.status === 'partial'" style="color: #b7681a">{{ q.submittedPageCount }}/{{ q.pageCount }} ページ提出済み（分割提出中）</span>
           <span v-else-if="q.status === 'assigned' && q.answeredCount" style="color: #2f7a4f">{{ q.answeredCount }}/{{ q.pageCount }} 撮影済み（未提出）</span>
         </div>
@@ -112,7 +117,7 @@ function fmt(d: string | null): string {
           <button class="btn" title="問題 PDF を別タブでプレビュー" @click="emit('pdf', q)">問題PDF</button>
         </template>
         <template v-else>
-          <button v-if="q.status === 'submitted'" class="btn primary" @click="emit('grade', q)">採点・添削する</button>
+          <button v-if="q.status === 'submitted' || isReview(q)" class="btn primary" @click="emit('grade', q)">採点・添削する</button>
           <button v-else-if="q.status === 'partial'" class="btn primary" @click="emit('grade', q)">先に採点・添削</button>
           <button v-else-if="q.status === 'graded'" class="btn primary" @click="emit('grade', q)">採点・添削結果</button>
           <button v-else class="btn" @click="emit('edit', q)">編集</button>
@@ -198,6 +203,11 @@ function fmt(d: string | null): string {
   background: #efe9fb;
   color: #5b3fa0;
   margin-left: 0;
+}
+.chip.review,
+.pchip.review {
+  background: #fde8f1;
+  color: #a8326f;
 }
 .pchip {
   font-size: 10px;
