@@ -71,7 +71,7 @@ export function buildGrammarSheetSpec(marks: GrammarMarks, name: string, outputD
     note: `出力日 ${outputDate}`,
     groupColumn: { label: 'Theme', width: 23 },
     noLabel: '連番',
-    noWidth: 7,
+    noWidth: 11,
     columns: [
       { label: '形式', width: 7.5 },
       { label: '区分', width: 13.5 },
@@ -142,7 +142,7 @@ export function buildBookSheetSpec(book: GrammarBookKey, bookName: string, quest
     note: `出力日 ${outputDate}`,
     groupColumn: { label: 'Theme', width: hasTags || hasNoLabel ? 15.5 : 29 },
     noLabel: '連番',
-    noWidth: hasNoLabel ? 24.5 : 8,
+    noWidth: hasNoLabel ? 27 : 11,
     columns: [
       { label: '形式', width: hasTags ? 14 : 11 },
       ...(hasTags ? [{ label: '区分', width: 13.5 }] : []),
