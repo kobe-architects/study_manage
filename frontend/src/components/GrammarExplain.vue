@@ -52,32 +52,23 @@ function choiceState(i: number): 'ok' | 'ng' | '' {
   return pickedIndex.value === i ? 'ng' : ''
 }
 
-// ---- 講師用: 回答履歴（端末の時刻で表示。シートでタップした日の回を強調） ----
+// ---- 講師用: 回答履歴（日付は出さず 1回目・2回目… の通し番号。シートでタップした日の回を強調） ----
 function localDate(iso: string | null): string {
   if (!iso) return ''
   const d = new Date(iso)
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 }
 const history = computed(() =>
-  (props.tutor?.attempts ?? []).map((a) => {
-    const d = a.answeredAt ? new Date(a.answeredAt) : null
-    return {
-      id: a.id,
-      when: d ? `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()} ${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}` : '',
-      status: a.isCorrect ? (a.isUnsure ? 'un' : 'ok') : 'ng',
-      label: a.isCorrect ? (a.isUnsure ? '△ あいまい' : '○ 正解') : '× 不正解',
-      answer: a.answer,
-      secs: a.elapsedMs !== null ? `${Math.round(a.elapsedMs / 100) / 10}秒` : '',
-      hit: !!props.tutor?.date && localDate(a.answeredAt) === props.tutor.date,
-    }
-  }),
+  (props.tutor?.attempts ?? []).map((a, i) => ({
+    id: a.id,
+    nth: `${i + 1}回目`,
+    status: a.isCorrect ? (a.isUnsure ? 'un' : 'ok') : 'ng',
+    label: a.isCorrect ? (a.isUnsure ? '△ あいまい' : '○ 正解') : '× 不正解',
+    answer: a.answer,
+    secs: a.elapsedMs !== null ? `${Math.round(a.elapsedMs / 100) / 10}秒` : '',
+    hit: !!props.tutor?.date && localDate(a.answeredAt) === props.tutor.date,
+  })),
 )
-const tappedLabel = computed(() => {
-  const d = props.tutor?.date
-  if (!d) return ''
-  const m = d.match(/^(\d{4})-(\d{2})-(\d{2})/)
-  return m ? `${Number(m[1])}/${Number(m[2])}/${Number(m[3])}` : d
-})
 const sentence = computed(() => plainText(completedSentence(q.value)))
 const correction = computed(() => splitCorrection(q.value.answerText))
 const orderAnswer = computed(() => answerSegments(q.value.answerText ?? ''))
@@ -196,7 +187,7 @@ watch(() => q.value.id, () => {
 
         <!-- あなたの答え・判定 -->
         <div v-if="result && !simple" class="ex-row" style="margin-top: 12px">
-          <span class="ex-lab">{{ isTutor ? `判定（${tappedLabel}）` : '判定' }}</span>
+          <span class="ex-lab">判定</span>
           <span class="ex-badge" :class="result.isCorrect ? (result.unsure ? 'un' : 'ok') : 'ng'">{{ result.isCorrect ? (result.unsure ? '正解（あいまい）' : '正解') : '不正解' }}</span>
           <template v-if="!isTutor">
             <button v-if="canOverride" class="ex-judge" @click="emit('override', !result.isCorrect)">{{ result.isCorrect ? '不正解にする' : '正解にする' }}</button>
@@ -213,14 +204,14 @@ watch(() => q.value.id, () => {
           <span v-if="q.note" class="ex-remark">{{ q.note }}</span>
         </div>
 
-        <!-- 講師用: 生徒の回答履歴（全回。シートでタップした日の回を強調） -->
+        <!-- 講師用: 生徒の回答履歴（全回。日付は出さない。シートでタップした日の回を強調） -->
         <div v-if="isTutor" class="th">
           <div class="th-h">回答履歴 <span class="th-n">{{ history.length }}回</span></div>
           <div v-if="!history.length" class="th-empty">この問題の回答はありません（個別学習データの学習記録のみ）</div>
           <table v-else class="th-t">
             <tbody>
               <tr v-for="h in history" :key="h.id" :class="{ hit: h.hit }">
-                <td class="th-when">{{ h.when }}</td>
+                <td class="th-when">{{ h.nth }}</td>
                 <td class="th-st" :class="h.status">{{ h.label }}</td>
                 <td class="th-ans dm"><template v-for="(s, k) in ulSegments(h.answer ?? '')" :key="k"><u v-if="s.u" class="ul">{{ s.t }}</u><template v-else>{{ s.t }}</template></template></td>
                 <td class="th-sec">{{ h.secs }}</td>
