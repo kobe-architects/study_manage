@@ -144,4 +144,30 @@ class ReviewAndCardsTest extends TestCase
         $this->getJson("/api/tutor/resource-books/{$hidden->id}/quiz-rows")->assertForbidden();
         $this->getJson("/api/tutor/resource-books/{$visible->id}/quiz-rows")->assertOk();
     }
+
+    /** 講師はチェックシートの ○△× から担当生徒の 1 問の回答履歴（古い順・全回）と問題の画像を読める。生徒は自分の分 */
+    public function test_tutor_reads_student_grammar_attempts(): void
+    {
+        $u = $this->owner();
+        $q = $this->question();
+        $this->postJson("/api/grammar/questions/{$q->id}/attempt", ['isCorrect' => false, 'answer' => '② plays'])->assertOk();
+        $this->postJson("/api/grammar/questions/{$q->id}/attempt", ['isCorrect' => true, 'answer' => '① play', 'isUnsure' => true])->assertOk();
+        $mine = $this->getJson("/api/grammar/questions/{$q->id}/attempts")->assertOk()->json('data');
+        $this->assertCount(2, $mine);
+
+        $tutor = User::factory()->create(['role' => 'tutor', 'student_id' => $u->id]);
+        Sanctum::actingAs($tutor);
+        $rows = $this->getJson("/api/tutor/grammar/questions/{$q->id}/attempts")->assertOk()->json('data');
+        $this->assertSame([false, true], array_column($rows, 'isCorrect'));
+        $this->assertSame([false, true], array_column($rows, 'isUnsure'));
+        $this->assertSame(['② plays', '① play'], array_column($rows, 'answer'));
+        $this->assertNotNull($rows[0]['answeredAt']);
+        // 画像の経路も講師から通る（この問題に画像は無いので 404）
+        $this->getJson("/api/tutor/grammar/questions/{$q->id}/image/problem")->assertNotFound();
+
+        // 担当でない生徒の講師には出ない
+        $other = User::factory()->create(['role' => 'tutor', 'student_id' => User::factory()->create(['role' => 'owner'])->id]);
+        Sanctum::actingAs($other);
+        $this->assertSame([], $this->getJson("/api/tutor/grammar/questions/{$q->id}/attempts")->assertOk()->json('data'));
+    }
 }

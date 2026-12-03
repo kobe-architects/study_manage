@@ -20,6 +20,8 @@ export interface SheetRow {
   marks: SheetMark[]
   /** 左端のグループ列（Theme など）。同じ key が続く行はまとめて 1 つのセルにする */
   group?: { key: string; title: string; name?: string }
+  /** 行を識別する鍵（tappable のとき回数欄の data-k に出す。講師の画面でタップした問題を引くため。省略時は no） */
+  key?: string | number
 }
 export interface SheetChapter {
   /** 見出しの前に小さく出す（第1章・SECTION #1・Part 1 など） */
@@ -71,6 +73,8 @@ export interface SheetSpec {
   noToolbar?: boolean
   /** 凡例の右に出す補足（「個別学習データの学習記録を含む」など） */
   extraNote?: string
+  /** 回数欄をタップできる見た目にし、セルに行の鍵（data-k）と日付（data-d）を付ける（講師の画面表示用。親がクリックを拾う） */
+  tappable?: boolean
 }
 
 /** チェックシート API の返り（回答履歴＋個別学習データの学習記録）。marks = 連番 → 日ごとの結果、chapterMarks = 章番号 → 章ごとの学習日 */
@@ -234,15 +238,16 @@ function renderColumn(spec: SheetSpec, blocks: Block[], markCount: number, markW
     for (let k = 1; k < n; k++) span[i + k] = -1
   }
 
-  /** 回数欄のセル（新しい方から markCount 個） */
-  const markTds = (all: SheetMark[]): string[] => {
+  /** 回数欄のセル（新しい方から markCount 個）。rowKey があれば（tappable の行）セルに鍵と日付を付ける */
+  const markTds = (all: SheetMark[], rowKey?: string | number): string[] => {
     const marks = all.length > markCount ? all.slice(all.length - markCount) : all
     const tds: string[] = []
     for (let k = 0; k < markCount; k++) {
       const m = marks[k]
+      const data = m && rowKey !== undefined ? ` data-k="${esc(rowKey)}" data-d="${esc(m.date)}"` : ''
       if (!m) tds.push('<td class="mk"></td>')
-      else if (spec.markMode === 'symbol') tds.push(`<td class="mk sym ${symClass(m.status)}">${SYMBOL_SVG[symClass(m.status)]}</td>`)
-      else tds.push(`<td class="mk ${m.status === 0 ? 'ng' : m.status === 2 ? 'un' : 'ok'}" title="${esc(m.date)}">${esc(markLabel(m.date))}</td>`)
+      else if (spec.markMode === 'symbol') tds.push(`<td class="mk sym ${symClass(m.status)}"${data}>${SYMBOL_SVG[symClass(m.status)]}</td>`)
+      else tds.push(`<td class="mk ${m.status === 0 ? 'ng' : m.status === 2 ? 'un' : 'ok'}" title="${esc(m.date)}"${data}>${esc(markLabel(m.date))}</td>`)
     }
     return tds
   }
@@ -277,7 +282,7 @@ function renderColumn(spec: SheetSpec, blocks: Block[], markCount: number, markW
     }
     tds.push(`<td class="no">${esc(r.no)}</td>`)
     r.cells.forEach((c, ci) => tds.push(`<td style="text-align:${spec.columns[ci]?.align ?? 'left'}">${cellHtml(c)}</td>`))
-    tds.push(...markTds(r.marks))
+    tds.push(...markTds(r.marks, spec.tappable ? (r.key ?? r.no) : undefined))
     body.push(`<tr>${tds.join('')}</tr>`)
   })
 
@@ -369,6 +374,9 @@ export function buildCheckSheetHtml(spec: SheetSpec): string {
   .t.tight td.mk.sym svg { width: 3.2mm; height: 3.2mm; }
   .t td.mk.sym.un { color: #1f5fd0; } .t td.mk.sym.ng { color: #d8232a; } .t td.mk.sym.ok { color: #1c2024; }
   .t.tight th.mk { font-size: 4.8pt; padding: 0 0.25mm; }
+  .t td.mk[data-k] { cursor: pointer; border-radius: 0.8mm; }
+  .t td.mk[data-k]:hover { background: #eef1f6; }
+  .t td.mk[data-k]:active { background: #dfe5f1; }
   .t td.g { background: #fde4ed; vertical-align: top; padding: 0.9mm 0.8mm 0; border-bottom: 0.3mm solid #fff; white-space: normal; }
   .gbox { overflow: hidden; }
   .gt { font-size: 6.2pt; font-weight: 800; color: var(--accent); line-height: 1.2; }

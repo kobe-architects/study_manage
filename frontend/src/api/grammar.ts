@@ -1,11 +1,11 @@
 import client from '@/api/client'
 import type { SheetMarks } from '@/lib/checkSheet'
-import type { GrammarBook, GrammarBookKey, GrammarQuestion, GrammarStat } from '@/types'
+import type { GrammarAttemptInfo, GrammarBook, GrammarBookKey, GrammarQuestion, GrammarStat } from '@/types'
 
 /** 画像ファイルの版（storage/app/private/grammar の画像を差し替えたら上げる。2026-12-02: スクランブルの解説画像を元画質に） */
 const IMAGE_REV = '261202b'
 
-/** API プレフィックス。講師ログイン時は /tutor 配下（担当生徒の結果を読むだけ: books / questions / checksheet） */
+/** API プレフィックス。講師ログイン時は /tutor 配下（担当生徒の結果を読むだけ: books / questions / checksheet / image / attempts） */
 function p(): string {
   return localStorage.getItem('sm_role') === 'tutor' ? '/tutor' : ''
 }
@@ -28,7 +28,7 @@ export const grammarApi = {
    * 画像はブラウザに 1 日キャッシュされるので、画像ファイルを差し替えたら IMAGE_REV を変えて古い画像が出ないようにする
    */
   imageUrl(questionId: number, kind: 'problem' | 'answer' | 'explanation'): string {
-    return `/grammar/questions/${questionId}/image/${kind}?v=${IMAGE_REV}`
+    return `${p()}/grammar/questions/${questionId}/image/${kind}?v=${IMAGE_REV}`
   },
 
   /** 教材の解説ページの文章（詳細解説） */
@@ -45,6 +45,12 @@ export const grammarApi = {
   /** 回答を変更する（isCorrect: 自己判定で正誤を変更 / isUnsure: 「あいまい」の付け外し） */
   async updateAttempt(attemptId: number, payload: { isCorrect?: boolean; isUnsure?: boolean }): Promise<{ attemptId: number; stat: GrammarStat }> {
     const { data } = await client.put(`/grammar/attempts/${attemptId}`, payload)
+    return data.data
+  },
+
+  /** 1 問の回答履歴（古い順・全回）。講師は担当生徒の分 */
+  async attempts(questionId: number): Promise<GrammarAttemptInfo[]> {
+    const { data } = await client.get(`${p()}/grammar/questions/${questionId}/attempts`)
     return data.data
   },
 

@@ -43,6 +43,7 @@ export function buildGrammarSheetSpec(marks: GrammarMarks, name: string, outputD
       const theme = q[1]
       rows.push({
         no: n,
+        key: n,
         cells: [q[2], { html: tagsHtml(q[3]) }],
         marks: toMarks(marks[String(n)]),
         group: { key: String(theme), title: `Theme ${theme}`, name: SHEET_THEMES[theme] },
@@ -117,6 +118,7 @@ export function buildBookSheetSpec(book: GrammarBookKey, bookName: string, quest
     }
     ch.rows.push({
       no: q.noLabel || q.no,
+      key: q.no,
       cells: hasTags ? [q.formatLabel || '', { html: tagsHtml(q.importance ?? '') }] : [q.formatLabel || ''],
       marks: toMarks(marks[String(q.no)]),
       group: q.theme ? { key: String(q.theme), title: themeText(q) } : undefined,

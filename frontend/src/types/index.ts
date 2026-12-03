@@ -1017,6 +1017,18 @@ export interface GrammarStat {
   review?: ReviewInfo | null
 }
 
+/** 英文法・語法の 1 回の回答（回答履歴。講師がチェックシートから見る） */
+export interface GrammarAttemptInfo {
+  id: number
+  isCorrect: boolean
+  isUnsure: boolean
+  /** 生徒の答え（表示用の文字列。選択は「① 語句」、自己判定は「○（自己判定）」など） */
+  answer: string | null
+  /** UTC の ISO 8601 */
+  answeredAt: string | null
+  elapsedMs: number | null
+}
+
 export interface GrammarQuestion {
   id: number
   book: GrammarBookKey

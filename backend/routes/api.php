@@ -214,6 +214,7 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::get('/grammar/questions/{question}/image/{kind}', [GrammarController::class, 'image'])->where('kind', 'problem|answer|explanation');
         Route::post('/grammar/questions/{question}/attempt', [GrammarController::class, 'attempt']);
         Route::put('/grammar/attempts/{attempt}', [GrammarController::class, 'updateAttempt']);
+        Route::get('/grammar/questions/{question}/attempts', [GrammarController::class, 'attempts']); // 1 問の回答履歴（全回）
         // チェックシート用: 文法・語法 725 問の日ごとの結果（正解・不正解・あいまい）
         Route::get('/grammar/checksheet', [GrammarController::class, 'checksheet']);
         // 問題と解答の Excel 出力（series=scramble|first_step または book=）
@@ -373,6 +374,9 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::get('/grammar/books', [GrammarController::class, 'books']);
         Route::get('/grammar/questions', [GrammarController::class, 'questions']);
         Route::get('/grammar/checksheet', [GrammarController::class, 'checksheet']);
+        // シートの ○△× をタップしたときの問題と解答・解説の画像、担当生徒の回答履歴
+        Route::get('/grammar/questions/{question}/image/{kind}', [GrammarController::class, 'image'])->where('kind', 'problem|answer|explanation');
+        Route::get('/grammar/questions/{question}/attempts', [GrammarController::class, 'attempts']);
 
         // ===== ファイル共有（生徒と講師で学習データの PDF などを階層フォルダで共有。検索・閲覧） =====
         Route::get('/shared/browse', [SharedFileController::class, 'browse']);

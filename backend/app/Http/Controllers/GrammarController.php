@@ -110,6 +110,25 @@ class GrammarController extends Controller
         ]]);
     }
 
+    /** 1 問の回答履歴（古い順・全回）。講師はチェックシートの ○△× をタップしたときに担当生徒の分を見る */
+    public function attempts(Request $request, GrammarQuestion $question): JsonResponse
+    {
+        $rows = GrammarAttempt::query()
+            ->where('user_id', $this->targetUserId($request))
+            ->where('grammar_question_id', $question->id)
+            ->orderBy('answered_at')->orderBy('id')
+            ->get(['id', 'is_correct', 'is_unsure', 'answer', 'answered_at', 'elapsed_ms']);
+
+        return response()->json(['data' => $rows->map(fn (GrammarAttempt $a) => [
+            'id' => $a->id,
+            'isCorrect' => (bool) $a->is_correct,
+            'isUnsure' => (bool) $a->is_unsure,
+            'answer' => $a->answer,
+            'answeredAt' => $a->answered_at?->toJSON(), // UTC（ISO 8601）。画面側で端末の時刻に直す
+            'elapsedMs' => $a->elapsed_ms,
+        ])->values()]);
+    }
+
     /** 回答を記録する */
     public function attempt(Request $request, GrammarQuestion $question): JsonResponse
     {

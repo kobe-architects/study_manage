@@ -9,8 +9,11 @@
  *   - 分野別: 索引で章（分野）を選ぶと、その章だけを表示する
  *   - まとめ: 全章を 1 枚のシートとして表示。索引を押すとその章まで送る
  * シートの HTML は生徒側と同じ部品（lib/checkSheet.ts）で組み、iframe に入れて表示する。
+ * 回数欄の ○△× をタップすると、その問題と解答・解説（生徒側と同じ解説モーダルの講師用）と、生徒の回答履歴を出す。
  */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import GrammarExplain, { type TutorExplainInfo } from '@/components/GrammarExplain.vue'
+import type { GrammarAnswerResult } from '@/components/GrammarQuestionCard.vue'
 import { grammarApi } from '@/api/grammar'
 import { attachRecordMarks, buildCheckSheetHtml, type SheetChapter, type SheetMarks, type SheetSpec } from '@/lib/checkSheet'
 import { buildBookSheetSpec, buildGrammarSheetSpec } from '@/lib/grammarSheet'
@@ -88,7 +91,7 @@ async function load() {
     const marks = data.marks
     const d = new Date()
     const date = `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()}`
-    const extra = { markMode: 'symbol' as const, noToolbar: true, note: `${date} 時点` }
+    const extra = { markMode: 'symbol' as const, noToolbar: true, note: `${date} 時点`, tappable: true }
     let built: SheetSpec
     if (key === 'grammar' || key === 'usage') {
       built = buildGrammarSheetSpec(marks, studentName.value, date, key, extra)
@@ -182,6 +185,70 @@ const shownChapters = computed<SheetChapter[]>(() => {
 })
 const html = computed(() => (spec.value ? buildCheckSheetHtml({ ...spec.value, chapters: shownChapters.value }) : ''))
 
+// ---- ○△× をタップ → 問題と解答・解説、生徒の回答履歴 ----
+const detailQ = ref<GrammarQuestion | null>(null)
+const detailResult = ref<GrammarAnswerResult | null>(null)
+const detailTutor = ref<TutorExplainInfo | null>(null)
+const detailBusy = ref(false)
+
+/** 問題集の全問（文法・語法はシートの構造データから組むので、タップされたときに初めて読む） */
+async function questionsOf(key: GrammarBookKey): Promise<GrammarQuestion[]> {
+  let qs = questionsCache.get(key)
+  if (!qs) {
+    qs = await grammarApi.questions(key)
+    questionsCache.set(key, qs)
+  }
+  return qs
+}
+
+/** YYYY-MM-DD（端末の時刻）。シートの日付は端末の時差で区切ってあるので同じ基準にする */
+function localDate(iso: string | null): string {
+  if (!iso) return ''
+  const d = new Date(iso)
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
+
+async function openDetail(no: number, date: string) {
+  if (detailBusy.value) return
+  detailBusy.value = true
+  const key = sheetKey.value
+  try {
+    const qs = await questionsOf(key)
+    const q = qs.find((x) => x.no === no)
+    if (!q) {
+      ui.notify('問題が見つかりません')
+      return
+    }
+    const attempts = await grammarApi.attempts(q.id)
+    if (sheetKey.value !== key) return
+    // 判定・生徒の答えは、タップした日の回のうちシートの印と同じもの（1 度でも不正解ならその回、正解だけであいまいがあればその回、それ以外は最後の回）。
+    // その日に回答が無い（個別学習データの学習記録だけ）なら出さない
+    const sameDay = attempts.filter((a) => localDate(a.answeredAt) === date)
+    const pick = sameDay.find((a) => !a.isCorrect) ?? sameDay.find((a) => a.isUnsure) ?? sameDay[sameDay.length - 1]
+    detailResult.value = pick ? { isCorrect: pick.isCorrect, answer: pick.answer, overridden: false, unsure: pick.isUnsure } : null
+    detailTutor.value = { attempts, date }
+    detailQ.value = q
+  } catch {
+    ui.notify('問題の取得に失敗しました')
+  } finally {
+    detailBusy.value = false
+  }
+}
+
+/** iframe の中のクリックを拾う（srcdoc は同一オリジンなので中の文書に直接触れる） */
+function bindFrame() {
+  const doc = frame.value?.contentDocument
+  if (!doc) return
+  doc.addEventListener('click', (e) => {
+    const td = (e.target as Element | null)?.closest?.('td.mk[data-k]') as HTMLElement | null
+    if (!td) return
+    const no = Number(td.dataset.k)
+    const date = td.dataset.d ?? ''
+    if (!Number.isFinite(no) || !date) return
+    void openDetail(no, date)
+  })
+}
+
 /** 集計（表示中の章。最新の結果が ○／△／×） */
 const stat = computed(() => {
   let total = 0
@@ -234,9 +301,14 @@ const stat = computed(() => {
 
       <div class="frame-wrap">
         <div v-if="loading" class="hint">読み込み中…</div>
-        <iframe v-else-if="html" ref="frame" class="frame" :srcdoc="html" :title="`${bookLabel} チェックシート`"></iframe>
+        <iframe v-else-if="html" ref="frame" class="frame" :srcdoc="html" :title="`${bookLabel} チェックシート`" @load="bindFrame"></iframe>
       </div>
     </div>
+
+    <!-- ○△× をタップ: 問題と解答・解説（生徒の回答履歴つき） -->
+    <Transition name="ui-modal">
+      <GrammarExplain v-if="detailQ" :question="detailQ" :result="detailResult" :tutor="detailTutor" @close="detailQ = null" />
+    </Transition>
 
     <!-- 右下: 科目・教材・問題集の切り替え（ふだんは丸いボタンだけ） -->
     <div v-if="pickerOpen" class="picker-scrim" @click="pickerOpen = false"></div>

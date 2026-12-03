@@ -5,20 +5,79 @@
  * 整序・空所補充は自動採点が合わないときの自己判定（正解にする／不正解にする）もここでできる。
  * 「詳細解説」を押すと、教材の解説ページの該当部分の画像をさらに上の横広のモーダルで表示する（OCR の文字は出さない）。
  * どちらのモーダルも「閉じる」（または右上の ×）でだけ閉じる（背景のタップやスワイプでは閉じない）。
+ * tutor を渡すと講師用（チェックシートの ○△× をタップしたとき）: 上に問題文と選択肢、下に生徒の回答履歴を出し、判定の変更はできない。
  */
 import { computed, ref, watch } from 'vue'
 import AuthImage from '@/components/AuthImage.vue'
 import type { GrammarAnswerResult } from '@/components/GrammarQuestionCard.vue'
 import { grammarApi } from '@/api/grammar'
 import { speak } from '@/lib/design'
-import { CIRCLED, answerSegments, completedSentence, noText, plainText, speechText, splitCorrection, themeText, ulSegments } from '@/lib/grammar'
-import type { GrammarQuestion } from '@/types'
+import { CIRCLED, FORMAT_INFO, answerSegments, blankHints, completedSentence, errorTokens, noText, plainText, speechText, splitBlanks, splitCorrection, splitLeadingNote, themeText, ulSegments } from '@/lib/grammar'
+import type { GrammarAttemptInfo, GrammarQuestion } from '@/types'
+
+/** 講師用の表示: 生徒の回答履歴（古い順・全回）と、シートでタップした日（YYYY-MM-DD。履歴でその日の回を強調する） */
+export interface TutorExplainInfo {
+  attempts: GrammarAttemptInfo[]
+  date: string | null
+}
 
 /** simple: 大問まとめ出題（ファーストステップ）用。解答編の答えの画像と詳細解説だけを出す（正解・判定の行は大問カード側） */
-const props = defineProps<{ question: GrammarQuestion; result: GrammarAnswerResult | null; simple?: boolean }>()
+const props = defineProps<{ question: GrammarQuestion; result: GrammarAnswerResult | null; simple?: boolean; tutor?: TutorExplainInfo | null }>()
 const emit = defineEmits<{ close: []; override: [isCorrect: boolean]; unsure: [unsure: boolean] }>()
 
 const q = computed(() => props.question)
+const isTutor = computed(() => !!props.tutor)
+
+// ---- 講師用: 問題文の表示（解答カードと同じ区切り方。空所は「(　)」・誤り指摘は ①〜 の下線部・整序は語句のチップ） ----
+const fmt = computed(() => FORMAT_INFO[q.value.format])
+const lead = computed(() => splitLeadingNote(q.value.question))
+const pieces = computed(() => splitBlanks(lead.value.text))
+const hints = computed(() => blankHints(lead.value.text))
+const errTokens = computed(() => (q.value.format === 'error' ? errorTokens(q.value) : []))
+/** 画像出題の ①〜（ファーストステップは ア〜）のラベル */
+const choiceLabel = (i: number) => q.value.choices?.[i] ?? CIRCLED[i] ?? String(i + 1)
+/** 生徒が選んだ番号（選択・誤り指摘は答えの先頭の丸数字、画像の記号選択はラベル）。分からなければ -1 */
+const pickedIndex = computed(() => {
+  const a = props.result?.answer ?? ''
+  if (!a) return -1
+  if (q.value.format === 'choice' || q.value.format === 'error') return CIRCLED.indexOf(a.charAt(0))
+  if (imageChoice.value) {
+    for (let i = 0; i < (q.value.choiceCount ?? 0); i++) if (choiceLabel(i) === a) return i
+  }
+  return -1
+})
+/** 選択肢の見た目（正解＝青、生徒が選んだ不正解＝赤） */
+function choiceState(i: number): 'ok' | 'ng' | '' {
+  if (i === q.value.answerIndex) return 'ok'
+  return pickedIndex.value === i ? 'ng' : ''
+}
+
+// ---- 講師用: 回答履歴（端末の時刻で表示。シートでタップした日の回を強調） ----
+function localDate(iso: string | null): string {
+  if (!iso) return ''
+  const d = new Date(iso)
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
+const history = computed(() =>
+  (props.tutor?.attempts ?? []).map((a) => {
+    const d = a.answeredAt ? new Date(a.answeredAt) : null
+    return {
+      id: a.id,
+      when: d ? `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()} ${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}` : '',
+      status: a.isCorrect ? (a.isUnsure ? 'un' : 'ok') : 'ng',
+      label: a.isCorrect ? (a.isUnsure ? '△ あいまい' : '○ 正解') : '× 不正解',
+      answer: a.answer,
+      secs: a.elapsedMs !== null ? `${Math.round(a.elapsedMs / 100) / 10}秒` : '',
+      hit: !!props.tutor?.date && localDate(a.answeredAt) === props.tutor.date,
+    }
+  }),
+)
+const tappedLabel = computed(() => {
+  const d = props.tutor?.date
+  if (!d) return ''
+  const m = d.match(/^(\d{4})-(\d{2})-(\d{2})/)
+  return m ? `${Number(m[1])}/${Number(m[2])}/${Number(m[3])}` : d
+})
 const sentence = computed(() => plainText(completedSentence(q.value)))
 const correction = computed(() => splitCorrection(q.value.answerText))
 const orderAnswer = computed(() => answerSegments(q.value.answerText ?? ''))
@@ -44,7 +103,7 @@ watch(() => q.value.id, () => {
   <div class="overlay ui-overlay ui-sheet">
     <div class="ex-modal ui-panel">
       <div class="ex-head">
-        <span class="ex-title">解説</span>
+        <span class="ex-title">{{ isTutor ? '問題と解答' : '解説' }}</span>
         <span class="ex-no dm">No.{{ noText(q) }}</span>
         <span class="ex-ch">{{ where }}</span>
         <button class="ex-x" aria-label="閉じる" @click="emit('close')">
@@ -53,6 +112,54 @@ watch(() => q.value.id, () => {
       </div>
 
       <div class="ex-body">
+        <!-- 講師用: 問題（解答カードと同じ見せ方。入力はできない） -->
+        <div v-if="isTutor" class="tq">
+          <div class="tq-meta">
+            <span class="tq-fmt" :style="{ background: fmt.bg, color: fmt.fg }">{{ q.formatLabel }}</span>
+            <span v-if="q.importance" class="tq-imp">{{ q.importance }}</span>
+          </div>
+          <div v-if="lead.note || q.instruction || q.format === 'error'" class="tq-inst">
+            <div v-if="lead.note">〔{{ lead.note }}〕</div>
+            <div v-if="q.instruction">{{ q.instruction }}</div>
+            <div v-else-if="q.format === 'error'">誤りを含む下線部を選ぶ</div>
+          </div>
+          <!-- 発音・アクセント: 教材の切り抜き（下線の位置がわかる） -->
+          <AuthImage v-if="q.format === 'choice' && q.book === 'pronunciation' && q.hasProblemImage" :src="grammarApi.imageUrl(q.id, 'problem')" class="ex-img tq-img" alt="問題" />
+          <!-- 選択・空所補充: 空所は (　) のまま -->
+          <p v-if="(q.format === 'choice' || q.format === 'fill') && lead.text" class="tq-sent dm">
+            <template v-for="(piece, i) in pieces" :key="i"><template v-for="(s, k) in ulSegments(piece)" :key="k"><u v-if="s.u" class="ul">{{ s.t }}</u><template v-else>{{ s.t }}</template></template><span v-if="i < pieces.length - 1" class="tq-blank">{{ hints[i] ?? '' }}</span></template>
+          </p>
+          <!-- 誤り指摘: ①〜 の下線部（正解＝青・生徒が選んだ誤り＝赤） -->
+          <p v-else-if="q.format === 'error'" class="tq-sent dm">
+            <template v-for="(t, i) in errTokens" :key="i">
+              <template v-if="t.kind === 'text'">{{ t.text }}</template>
+              <template v-else><span class="tq-seg" :class="choiceState(t.idx)"><span class="tq-seg-n">{{ CIRCLED[t.idx] }}</span>{{ t.text }}</span>{{ t.rest }}</template>
+            </template>
+          </p>
+          <!-- 整序: 問題文（括弧の中を並べる） -->
+          <p v-else-if="q.format === 'order'" class="tq-sent dm">{{ plainText(q.question) }}</p>
+          <!-- 画像出題: 教材の問題 -->
+          <template v-else-if="q.format === 'image'">
+            <AuthImage v-if="q.hasProblemImage" :src="grammarApi.imageUrl(q.id, 'problem')" class="ex-img tq-img" alt="問題" />
+            <p v-else class="tq-sent dm">{{ lead.text }}</p>
+          </template>
+          <!-- 選択肢（選択＝①〜の語句、整序＝語句、画像の記号選択＝ラベル） -->
+          <ol v-if="q.format === 'choice' && q.choices?.length" class="tq-choices">
+            <li v-for="(c, i) in q.choices" :key="i" :class="choiceState(i)">
+              <span class="tq-n dm">{{ CIRCLED[i] }}</span>
+              <span class="dm"><template v-for="(s, k) in ulSegments(c)" :key="k"><u v-if="s.u" class="ul">{{ s.t }}</u><template v-else>{{ s.t }}</template></template></span>
+              <span class="tq-mk">{{ choiceState(i) === 'ok' ? '○' : choiceState(i) === 'ng' ? '×' : '' }}</span>
+            </li>
+          </ol>
+          <div v-else-if="q.format === 'order' && q.choices?.length" class="tq-chips">
+            <span v-for="(c, i) in q.choices" :key="i" class="tq-chip dm">{{ c }}</span>
+          </div>
+          <div v-else-if="imageChoice" class="tq-chips">
+            <span v-for="i in q.choiceCount ?? 0" :key="i" class="tq-chip num dm" :class="choiceState(i - 1)">{{ choiceLabel(i - 1) }}</span>
+          </div>
+          <div class="tq-ans-h">解答</div>
+        </div>
+
         <!-- 画像出題: 解答欄の画像 -->
         <div v-if="q.format === 'image' && q.hasAnswerImage" class="ex-imgbox">
           <div class="ex-imglab">{{ q.book === 'first_step' ? `解答欄（${(q.source ?? '').split('・')[1] ?? ''} の答え）` : `解答欄（No.${noText(q)} の行）` }}</div>
@@ -89,17 +196,37 @@ watch(() => q.value.id, () => {
 
         <!-- あなたの答え・判定 -->
         <div v-if="result && !simple" class="ex-row" style="margin-top: 12px">
-          <span class="ex-lab">判定</span>
+          <span class="ex-lab">{{ isTutor ? `判定（${tappedLabel}）` : '判定' }}</span>
           <span class="ex-badge" :class="result.isCorrect ? (result.unsure ? 'un' : 'ok') : 'ng'">{{ result.isCorrect ? (result.unsure ? '正解（あいまい）' : '正解') : '不正解' }}</span>
-          <button v-if="canOverride" class="ex-judge" @click="emit('override', !result.isCorrect)">{{ result.isCorrect ? '不正解にする' : '正解にする' }}</button>
-          <button v-if="result.isCorrect" class="ex-judge" :class="{ un: result.unsure }" @click="emit('unsure', !result.unsure)">{{ result.unsure ? 'あいまいを外す' : 'あいまい' }}</button>
+          <template v-if="!isTutor">
+            <button v-if="canOverride" class="ex-judge" @click="emit('override', !result.isCorrect)">{{ result.isCorrect ? '不正解にする' : '正解にする' }}</button>
+            <button v-if="result.isCorrect" class="ex-judge" :class="{ un: result.unsure }" @click="emit('unsure', !result.unsure)">{{ result.unsure ? 'あいまいを外す' : 'あいまい' }}</button>
+          </template>
         </div>
-        <div v-if="showMyAnswer && result" class="ex-mine"><span class="ex-lab">あなたの答え</span><span class="dm">{{ result.answer }}</span></div>
+        <!-- 生徒の答え（発音問題の「thr⟨ea⟩t」は下線で表す） -->
+        <div v-if="isTutor && result?.answer" class="ex-mine" :class="{ ok: result.isCorrect }"><span class="ex-lab">生徒の答え</span><span class="dm"><template v-for="(s, k) in ulSegments(result.answer)" :key="k"><u v-if="s.u" class="ul">{{ s.t }}</u><template v-else>{{ s.t }}</template></template></span></div>
+        <div v-else-if="showMyAnswer && result" class="ex-mine"><span class="ex-lab">あなたの答え</span><span class="dm">{{ result.answer }}</span></div>
 
         <div class="ex-foot">
           <span v-if="q.source && q.book !== 'first_step'">出典: {{ q.source }}</span>
-          <span v-if="q.importance">{{ q.book === 'first_step' ? '区分' : '重要度' }}: {{ q.importance }}</span>
+          <span v-if="q.importance && !isTutor">{{ q.book === 'first_step' ? '区分' : '重要度' }}: {{ q.importance }}</span>
           <span v-if="q.note" class="ex-remark">{{ q.note }}</span>
+        </div>
+
+        <!-- 講師用: 生徒の回答履歴（全回。シートでタップした日の回を強調） -->
+        <div v-if="isTutor" class="th">
+          <div class="th-h">回答履歴 <span class="th-n">{{ history.length }}回</span></div>
+          <div v-if="!history.length" class="th-empty">この問題の回答はありません（個別学習データの学習記録のみ）</div>
+          <table v-else class="th-t">
+            <tbody>
+              <tr v-for="h in history" :key="h.id" :class="{ hit: h.hit }">
+                <td class="th-when">{{ h.when }}</td>
+                <td class="th-st" :class="h.status">{{ h.label }}</td>
+                <td class="th-ans dm"><template v-for="(s, k) in ulSegments(h.answer ?? '')" :key="k"><u v-if="s.u" class="ul">{{ s.t }}</u><template v-else>{{ s.t }}</template></template></td>
+                <td class="th-sec">{{ h.secs }}</td>
+              </tr>
+            </tbody>
+          </table>
         </div>
       </div>
 
@@ -400,5 +527,218 @@ watch(() => q.value.id, () => {
   text-align: center;
   color: var(--faint);
   font-size: 13px;
+}
+
+/* ---- 講師用: 問題 ---- */
+.tq {
+  padding-bottom: 12px;
+  margin-bottom: 12px;
+  border-bottom: 1px dashed #e3e6ea;
+}
+.tq-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.tq-fmt {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 99px;
+}
+.tq-imp {
+  font-size: 11.5px;
+  color: var(--mut);
+}
+.tq-inst {
+  font-size: 13.5px;
+  color: #4b5563;
+  line-height: 1.6;
+  margin-bottom: 6px;
+}
+.tq-img {
+  margin-bottom: 8px;
+}
+.tq-sent {
+  margin: 0;
+  font-size: 17px;
+  line-height: 1.9;
+  color: var(--ink);
+}
+.tq-blank {
+  display: inline-block;
+  min-width: 2.6em;
+  margin: 0 2px;
+  padding: 0 6px;
+  border-bottom: 2px solid #9aa1ab;
+  text-align: center;
+  font-size: 13px;
+  color: #9aa1ab;
+  line-height: 1.4;
+}
+.tq-seg {
+  display: inline;
+  padding: 0 2px;
+  border-bottom: 2px solid #6b7280;
+}
+.tq-seg-n {
+  font-size: 12px;
+  color: #6b7280;
+  margin-right: 1px;
+}
+.tq-seg.ok {
+  color: var(--primary);
+  border-color: var(--primary);
+  font-weight: 700;
+}
+.tq-seg.ng {
+  color: #c0444f;
+  border-color: #c0444f;
+  background: #fdeef0;
+}
+.tq-choices {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.tq-choices li {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 5px 10px;
+  border: 1px solid #eceef1;
+  border-radius: 9px;
+  font-size: 15px;
+  line-height: 1.5;
+}
+.tq-choices li.ok {
+  border-color: var(--primary);
+  background: #f1f3fb;
+  color: var(--primary);
+  font-weight: 700;
+}
+.tq-choices li.ng {
+  border-color: #e6a7ae;
+  background: #fdeef0;
+  color: #c0444f;
+}
+.tq-n {
+  flex-shrink: 0;
+  color: #6b7280;
+}
+.tq-choices li.ok .tq-n {
+  color: var(--primary);
+}
+.tq-choices li.ng .tq-n {
+  color: #c0444f;
+}
+.tq-mk {
+  margin-left: auto;
+  font-weight: 700;
+}
+.tq-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+.tq-chip {
+  padding: 3px 10px;
+  border: 1px solid #e3e6ea;
+  border-radius: 99px;
+  background: #fafbfc;
+  font-size: 14px;
+}
+.tq-chip.num {
+  min-width: 36px;
+  text-align: center;
+}
+.tq-chip.num.ok {
+  border-color: var(--primary);
+  background: #f1f3fb;
+  color: var(--primary);
+  font-weight: 700;
+}
+.tq-chip.num.ng {
+  border-color: #e6a7ae;
+  background: #fdeef0;
+  color: #c0444f;
+}
+.tq-ans-h {
+  margin-top: 14px;
+  font-size: 11px;
+  font-weight: 700;
+  color: #9aa1ab;
+  letter-spacing: 0.08em;
+}
+.ex-mine.ok {
+  color: #1f7a45;
+}
+
+/* ---- 講師用: 回答履歴 ---- */
+.th {
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px dashed #e3e6ea;
+}
+.th-h {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #5b6b8c;
+  margin-bottom: 6px;
+}
+.th-n {
+  font-weight: 600;
+  color: #9aa1ab;
+  margin-left: 4px;
+}
+.th-empty {
+  font-size: 12.5px;
+  color: var(--faint);
+}
+.th-t {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12.5px;
+}
+.th-t td {
+  padding: 5px 6px;
+  border-bottom: 1px solid #f0f2f5;
+  vertical-align: top;
+  line-height: 1.5;
+}
+.th-t tr.hit td {
+  background: #fff8e1;
+}
+.th-when {
+  white-space: nowrap;
+  color: var(--mut);
+}
+.th-st {
+  white-space: nowrap;
+  font-weight: 700;
+}
+.th-st.ok {
+  color: #1c2024;
+}
+.th-st.un {
+  color: #1f5fd0;
+}
+.th-st.ng {
+  color: #d8232a;
+}
+.th-ans {
+  width: 100%;
+  word-break: break-word;
+  color: #4b5563;
+}
+.th-sec {
+  white-space: nowrap;
+  text-align: right;
+  color: var(--faint);
 }
 </style>
