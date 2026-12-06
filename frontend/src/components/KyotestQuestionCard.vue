@@ -3,6 +3,7 @@
  * 共テ対策（subject=kyotest・kind=exam）の 1 問。英語学習（GrammarQuestionCard）と同じ作り（ユーザー指示 2026-12-06）:
  *   カード（本体）には問題（既定は原本の切り抜き。「原本／文字」で文字起こしに切り替え・端末に記憶）と、大問のリード文（開閉。問1 は開いた状態）。
  *   選択肢は画面下部の固定領域（#qf-fixed に Teleport）。左の ①〜 をタップでそのまま解答、選択肢の文をタップで消去法の取り消し線。キーボードは 1〜9。
+ *   選択肢は「閉じる／開く」で畳める（既定は開いた状態。閉じても ①〜 の番号は 1 行に並べて解答できる。ユーザー指示 2026-12-07）。
  *   解答後はカードに正誤・「あいまい」・正解だけを出し、解説は親の下部「解説」から KyotestExplain で開く。計算メモは出さない。
  * 原本の切り抜き・リード文の画像はタップで拡大表示（ピンチ・ドラッグ。ImageViewerHost）。
  */
@@ -11,7 +12,7 @@ import AuthImage from '@/components/AuthImage.vue'
 import type { CardAnswerResult } from '@/components/CardQuestion.vue'
 import { cardsApi } from '@/api/cards'
 import { examMarks } from '@/lib/cardChoices'
-import { getExamView, setExamView as storeExamView, type ExamView } from '@/lib/examView'
+import { choicesCollapsed, getExamView, setExamView as storeExamView, type ExamView } from '@/lib/examView'
 import { haptic } from '@/lib/native'
 import type { CardItem } from '@/types'
 
@@ -40,6 +41,14 @@ const showOrig = computed(() => view.value === 'orig' && it.value.hasProblemImag
 /** 大問のリード文（問1 は開いた状態） */
 const hasLead = computed(() => !!it.value.extra?.lead || !!it.value.extra?.leadImage)
 const showLead = ref(false)
+
+/** 下部の選択肢を閉じているか（既定は開いた状態。開閉は次の問題でもそのまま） */
+const collapsed = ref(choicesCollapsed.value)
+function toggleCollapsed() {
+  collapsed.value = !collapsed.value
+  choicesCollapsed.value = collapsed.value
+  haptic()
+}
 
 /** 選んだ番号（わからないは -1） */
 const selected = ref<number | null>(null)
@@ -156,7 +165,18 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
 
     <!-- ============ 下部固定: 選択肢（左の番号で回答、本文タップで消去法） ============ -->
     <Teleport defer to="#qf-fixed">
-      <div class="kq-choices">
+      <!-- 選択肢の開閉（閉じても ①〜 の番号だけは並べて、そのまま解答できる） -->
+      <div class="kq-bar" :class="{ closed: collapsed }">
+        <span v-if="!collapsed" class="kq-bar-t">選択肢</span>
+        <div v-if="collapsed" class="kq-mini">
+          <button v-for="(m, i) in rows" :key="m" type="button" class="kq-num sm" :class="numClass(i)" :disabled="answered" :aria-label="`${m} で回答`" @click="pick(i)">{{ m }}</button>
+        </div>
+        <button type="button" class="kq-fold" :aria-expanded="!collapsed" @click="toggleCollapsed">
+          {{ collapsed ? '開く' : '閉じる' }}
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" :style="{ transform: collapsed ? 'rotate(180deg)' : '' }"><path d="M6 9l6 6 6-6" /></svg>
+        </button>
+      </div>
+      <div v-if="!collapsed" class="kq-choices">
         <div v-for="(m, i) in rows" :key="m" class="kq-row">
           <button type="button" class="kq-num" :class="numClass(i)" :disabled="answered" :aria-label="`${m} で回答`" @click="pick(i)">{{ m }}</button>
           <button type="button" class="kq-choice" :class="choiceClass(i)" :disabled="answered" :title="answered ? undefined : 'タップで取り消し線（消去法）'" @click="toggleStrike(i)">
@@ -276,6 +296,54 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
   font-size: 15px;
 }
 
+/* 選択肢の開閉バー */
+.kq-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.kq-bar.closed {
+  margin-bottom: 0;
+}
+.kq-bar-t {
+  flex-shrink: 0;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--faint);
+}
+.kq-mini {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.kq-num.sm {
+  width: 40px;
+  min-height: 40px;
+  font-size: 17px;
+}
+.kq-fold {
+  flex-shrink: 0;
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 32px;
+  padding: 4px 10px;
+  border: 1px solid #e3e6ea;
+  border-radius: 99px;
+  background: #fff;
+  color: #4b5563;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  font-family: inherit;
+}
+.kq-fold svg {
+  transition: transform 0.15s;
+}
 /* 下部固定の選択肢（英語学習と同じ見た目） */
 .kq-choices {
   display: flex;
@@ -457,6 +525,15 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
 }
 
 /* 指で操作する端末は押しやすい大きさに */
+@media (max-width: 420px) {
+  .kq-num.sm {
+    width: 37px;
+    min-height: 40px;
+  }
+  .kq-mini {
+    gap: 5px;
+  }
+}
 @media (pointer: coarse) {
   .kq-choice {
     min-height: 52px;
