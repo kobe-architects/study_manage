@@ -12,7 +12,7 @@
  * 全小問が正解のときだけ正解。4 択にできないカード（和訳の無い例文・表だけの囲み・答えが読めなかった問題）は
  * 従来どおり「答えを見る」→ ○／× の自己判定（○／× は画面下部の固定領域 #qf-fixed に Teleport）。
  * 数学の例題（問題）には、問題の下に手書きの計算メモ（ScratchPad。保存しない）を出す。
- *   過去問（exam。資格学習）… 問題文・図表・選択肢を文字で出し、ア〜エで回答。上の「文字／原本」で原本の切り抜きに切り替え（端末に記憶）。
+ *   過去問（exam。資格学習）… 既定は原本の切り抜き（選択肢の文は下に並べてア〜エで回答）。上の「文字／原本」で問題文・図表の文字表示に切り替え（端末に記憶）。
  *                            図表のある問題は原本の図も表示。解答後に正解・要点・解説・図解の画像。計算メモつき
  */
 import { computed, onMounted, ref, watch } from 'vue'
@@ -60,8 +60,8 @@ const isMath = computed(() => it.value.kind === 'problem')
 // ---- 過去問（exam） ----
 const isExam = computed(() => it.value.kind === 'exam')
 const EXAM_VIEW_KEY = 'sm_exam_view'
-/** 問題の見せ方: 文字（Excel の文字起こし）／原本（問題冊子の切り抜き）。端末に記憶 */
-const examView = ref<'text' | 'orig'>(localStorage.getItem(EXAM_VIEW_KEY) === 'orig' ? 'orig' : 'text')
+/** 問題の見せ方: 文字（Excel の文字起こし）／原本（問題冊子の切り抜き）。既定は原本（ユーザー指示 2026-12-06）。端末に記憶 */
+const examView = ref<'text' | 'orig'>(localStorage.getItem(EXAM_VIEW_KEY) === 'text' ? 'text' : 'orig')
 function setExamView(v: 'text' | 'orig') {
   examView.value = v
   try {
