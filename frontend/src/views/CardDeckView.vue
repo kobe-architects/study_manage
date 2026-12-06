@@ -32,6 +32,7 @@ import { saveFile } from '@/lib/native'
 import { cardCache, mistakeNoteExists } from '@/lib/noteLink'
 import { QuestionTimer } from '@/lib/quizTimer'
 import { playResultSound } from '@/lib/sound'
+import SeToggle from '@/components/SeToggle.vue'
 import { useAuthStore } from '@/stores/auth'
 import { useUiStore } from '@/stores/ui'
 import type { CardDeck, CardItem, CardKind, CardMode, CardStat, CardSubject } from '@/types'
@@ -854,6 +855,8 @@ watch([listQ, listChapter, listStatus], () => (listLimit.value = 60))
               </div>
             </div>
           </div>
+
+          <SeToggle />
 
           <button v-if="pmNeedsField" class="start-btn" disabled>回答する分野を選んでください</button>
           <button v-else class="start-btn" :disabled="loading || !pool.length" @click="start">開始（{{ startCount }}{{ unit }}<span v-if="wantCount && wantCount < pool.length" style="font-weight: 500; opacity: 0.8"> / 対象 {{ pool.length }}</span>）</button>

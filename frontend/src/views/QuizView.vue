@@ -4,6 +4,7 @@ import { examplesOf } from '@/lib/vocabExamples'
 import { useRouter } from 'vue-router'
 import { shuffle, speak } from '@/lib/design'
 import { playResultSound } from '@/lib/sound'
+import SeToggle from '@/components/SeToggle.vue'
 import { openVocabCheckSheet } from '@/lib/vocabSheet'
 import { useAuthStore } from '@/stores/auth'
 import { useVocabularyStore } from '@/stores/vocabulary'
@@ -835,6 +836,8 @@ function toggleSec(id: number) {
             <div><div style="font-size: 13px; font-weight: 500">誤答した単語のみ</div><div style="font-size: 11px; color: var(--faint)">復習モード</div></div>
             <button class="toggle" :class="{ on: incorrectOnly }" @click="incorrectOnly = !incorrectOnly"><span></span></button>
           </div>
+
+          <SeToggle />
 
           <div style="display: flex; gap: 10px">
             <button class="start-btn" @click="startQuiz()">クイズ開始（{{ wantCount === 0 ? selCount : Math.min(wantCount, selCount) }}語）</button>

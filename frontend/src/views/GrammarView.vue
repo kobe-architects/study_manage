@@ -27,6 +27,7 @@ import { mistakeNoteExists } from '@/lib/noteLink'
 import { saveFile } from '@/lib/native'
 import { buildBookSheetSpec, buildGrammarSheetSpec } from '@/lib/grammarSheet'
 import { playResultSound } from '@/lib/sound'
+import SeToggle from '@/components/SeToggle.vue'
 import { useAuthStore } from '@/stores/auth'
 import { useGrammarStore } from '@/stores/grammar'
 import { useUiStore } from '@/stores/ui'
@@ -726,6 +727,8 @@ watch([listQ, listChapter, listStatus], () => (listLimit.value = 60))
               </div>
             </div>
           </div>
+
+          <SeToggle />
 
           <button class="start-btn" :disabled="loading || !pool.length" @click="start">開始（{{ startCount }}問<span v-if="startCount < pool.length" style="font-weight: 500; opacity: 0.8"> / 対象 {{ pool.length }}問</span>）</button>
 
