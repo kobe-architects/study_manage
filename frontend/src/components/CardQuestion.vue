@@ -12,13 +12,15 @@
  * 全小問が正解のときだけ正解。4 択にできないカード（和訳の無い例文・表だけの囲み・答えが読めなかった問題）は
  * 従来どおり「答えを見る」→ ○／× の自己判定（○／× は画面下部の固定領域 #qf-fixed に Teleport）。
  * 数学の例題（問題）には、問題の下に手書きの計算メモ（ScratchPad。保存しない）を出す。
+ *   過去問（exam。資格学習）… 問題文・図表・選択肢を文字で出し、ア〜エで回答。上の「文字／原本」で原本の切り抜きに切り替え（端末に記憶）。
+ *                            図表のある問題は原本の図も表示。解答後に正解・要点・解説・図解の画像。計算メモつき
  */
 import { computed, onMounted, ref, watch } from 'vue'
 import AuthImage from '@/components/AuthImage.vue'
 import CardImageEditor from '@/components/CardImageEditor.vue'
 import ScratchPad from '@/components/ScratchPad.vue'
 import { cardsApi, type CardImageState } from '@/api/cards'
-import { blankParts, blankText, buildSubQuestions, normalizeText, type SubQuestion } from '@/lib/cardChoices'
+import { blankParts, blankText, buildSubQuestions, EXAM_LETTERS, normalizeText, type SubQuestion } from '@/lib/cardChoices'
 import { CIRCLED } from '@/lib/grammar'
 import { speak } from '@/lib/design'
 import { haptic } from '@/lib/native'
@@ -54,6 +56,42 @@ const subs = computed<SubQuestion[] | null>(() => buildSubQuestions(it.value, pr
 const selfJudge = computed(() => subs.value === null)
 
 const isMath = computed(() => it.value.kind === 'problem')
+
+// ---- 過去問（exam） ----
+const isExam = computed(() => it.value.kind === 'exam')
+const EXAM_VIEW_KEY = 'sm_exam_view'
+/** 問題の見せ方: 文字（Excel の文字起こし）／原本（問題冊子の切り抜き）。端末に記憶 */
+const examView = ref<'text' | 'orig'>(localStorage.getItem(EXAM_VIEW_KEY) === 'orig' ? 'orig' : 'text')
+function setExamView(v: 'text' | 'orig') {
+  examView.value = v
+  try {
+    localStorage.setItem(EXAM_VIEW_KEY, v)
+  } catch {
+    // ignore
+  }
+}
+/** 図表のある問題（選択肢が図の問題も）は文字の下に原本の図を出す（隠せる） */
+const examHasFigure = computed(() => !!it.value.extra?.figure || !!it.value.extra?.check)
+const showOrigFigure = ref(true)
+const FIELD_LABEL: Record<string, string> = { T: 'テクノロジ', M: 'マネジメント', S: 'ストラテジ' }
+const fieldLabel = computed(() => FIELD_LABEL[it.value.extra?.field ?? ''] ?? '')
+function choiceText(letter: string): string {
+  const i = (EXAM_LETTERS as readonly string[]).indexOf(letter)
+  return i >= 0 ? (it.value.extra?.choices?.[i] ?? '') : ''
+}
+/** 図表の文字: 「｜」で区切った行が続く部分は表、それ以外は文 */
+const figureBlocks = computed(() => {
+  const out: ({ text: string } | { rows: string[][] })[] = []
+  for (const line of (it.value.extra?.figure ?? '').split('\n')) {
+    if (line.includes('｜')) {
+      const cells = line.split('｜').map((c) => c.trim())
+      const last = out[out.length - 1]
+      if (last && 'rows' in last) last.rows.push(cells)
+      else out.push({ rows: [cells] })
+    } else if (line.trim()) out.push({ text: line })
+  }
+  return out
+})
 
 /** 消去法: 選択肢の本文をタップすると取り消し線（小問ごと。もう一度で戻る。解答すると消える。記録はしない） */
 const struck = ref<Set<string>>(new Set())
@@ -121,6 +159,7 @@ function reset() {
   picked.value = {}
   struck.value = new Set()
   editing.value = false
+  showOrigFigure.value = true
   emit('canSubmit', false)
 }
 watch(() => [it.value.id, props.mode], reset, { immediate: true })
@@ -175,7 +214,7 @@ function judge(ok: boolean) {
 }
 defineExpose({ submit, giveUp, reveal, peeked })
 
-const kindLabel = computed(() => ({ phrase: '表現', example: '例文', problem: '問題' })[it.value.kind])
+const kindLabel = computed(() => ({ phrase: '表現', example: '例文', problem: '問題', exam: '過去問' })[it.value.kind])
 const showAnswer = computed(() => peeked.value || answered.value)
 /** 自己判定の形式で表に出す文字 */
 const frontText = computed(() => (props.mode === 'ja2en' ? (it.value.back ?? it.value.front) : it.value.front))
@@ -214,8 +253,57 @@ function longOptions(s: SubQuestion): boolean {
       <span v-if="it.bookPage" class="cq-pg">p.{{ it.bookPage }}</span>
     </div>
 
+    <!-- ============ 過去問（資格学習）: ア〜エ ============ -->
+    <template v-if="isExam && subs">
+      <div class="ex-head">
+        <span class="cq-label">{{ it.extra?.label }}</span>
+        <span v-if="fieldLabel" class="ex-field" :class="it.extra?.field">{{ fieldLabel }}</span>
+        <div v-if="it.hasProblemImage" v-seg class="ex-view" role="tablist" aria-label="問題の表示">
+          <button :class="{ on: examView === 'text' }" @click="setExamView('text')">文字</button>
+          <button :class="{ on: examView === 'orig' }" @click="setExamView('orig')">原本</button>
+        </div>
+      </div>
+      <AuthImage v-if="examView === 'orig' && it.hasProblemImage" :src="cardsApi.imageUrl(it.id, 'problem', it.iv)" class="cq-img ex-orig" alt="問題（原本）" />
+      <template v-else>
+        <p class="ex-q">{{ it.front }}</p>
+        <div v-if="figureBlocks.length" class="ex-fig">
+          <template v-for="(b, bi) in figureBlocks" :key="bi">
+            <div v-if="'text' in b" class="ex-fig-t">{{ b.text }}</div>
+            <div v-else class="ex-fig-tbl">
+              <table>
+                <tr v-for="(r, ri) in b.rows" :key="ri">
+                  <td v-for="(c, ci) in r" :key="ci">{{ c }}</td>
+                </tr>
+              </table>
+            </div>
+          </template>
+        </div>
+        <div v-if="examHasFigure && it.hasProblemImage" class="ex-origfig">
+          <button class="rv-judge" @click="showOrigFigure = !showOrigFigure">{{ showOrigFigure ? '原本の図を隠す' : '原本の図を表示' }}</button>
+          <AuthImage v-if="showOrigFigure" :src="cardsApi.imageUrl(it.id, 'problem', it.iv)" class="cq-img ex-orig" alt="問題（原本）" />
+        </div>
+      </template>
+      <div class="cq-opts one ex-opts">
+        <div v-for="o in subs[0]!.options" :key="o" class="cq-row">
+          <button type="button" class="cq-num ex-num" :class="numClass(subs[0]!, o)" :disabled="answered" :aria-label="`${o} で回答`" @click="pick(subs[0]!, o)">{{ o }}</button>
+          <button type="button" class="cq-opt" :class="optionClass(subs[0]!, o)" :disabled="answered" :title="answered ? undefined : 'タップで取り消し線（消去法）'" @click="toggleStrike(subs[0]!, o)">{{ choiceText(o) }}</button>
+        </div>
+      </div>
+      <div v-if="answered" class="cq-ansbox ex-ans">
+        <div class="ex-correct">
+          <span class="ex-anslab">正解</span><b class="ex-ansletter">{{ subs[0]!.answer }}</b><span>{{ choiceText(subs[0]!.answer) }}</span>
+        </div>
+        <div v-if="it.extra?.point" class="ex-point"><span class="ex-anslab">要点</span>{{ it.extra.point }}</div>
+        <div v-if="it.extra?.explain" class="ex-explain">{{ it.extra.explain }}</div>
+        <AuthImage v-if="it.hasAnswerImage" :src="cardsApi.imageUrl(it.id, 'answer', it.iv)" class="cq-img ex-zukai" alt="図解" />
+        <p v-if="it.extra?.check" class="cq-hint">※ 文字起こしのメモ: {{ it.extra.check }}</p>
+      </div>
+      <!-- 計算用の書き込み欄（保存しない。解答後は正解・解説の下） -->
+      <ScratchPad :pad-key="`card-${it.id}`" />
+    </template>
+
     <!-- ============ 問題（画像）: 4 択 or 自己判定 ============ -->
-    <template v-if="isMath || mode === 'image'">
+    <template v-else-if="isMath || mode === 'image'">
       <div v-if="it.extra?.label" class="cq-label">{{ it.extra.label }}</div>
       <AuthImage v-if="it.hasProblemImage" :src="cardsApi.imageUrl(it.id, 'problem', it.iv)" class="cq-img" alt="問題" />
       <p v-else class="cq-sent">{{ it.front }}</p>
@@ -347,11 +435,11 @@ function longOptions(s: SubQuestion): boolean {
           <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l9 18H3z" /></svg>
           あいまい
         </button>
-        <button v-if="subs && !gaveUp" class="rv-judge" :title="isMath ? '読み取った答えが違っていたときなどに' : ''" @click="emit('override', !result.isCorrect)">{{ result.isCorrect ? '不正解にする' : '正解にする' }}</button>
+        <button v-if="subs && !gaveUp && !isExam" class="rv-judge" :title="isMath ? '読み取った答えが違っていたときなどに' : ''" @click="emit('override', !result.isCorrect)">{{ result.isCorrect ? '不正解にする' : '正解にする' }}</button>
       </div>
       <!-- 解説（詳細）の画像の編集（生徒ごとの差し替え。教材のページから切り出す／写真から／トリミング） -->
       <div class="cq-imgedit">
-        <button class="rv-judge" :title="it.hasAnswerImage ? '解説の画像を差し替える（教材のページから切り出し・写真・トリミング）' : '解説の画像を追加する'" @click="editing = true">{{ it.hasAnswerImage ? (isMath ? '解説の画像を編集' : '教材の画像を編集') : '解説の画像を追加' }}</button>
+        <button class="rv-judge" :title="it.hasAnswerImage ? '解説の画像を差し替える（教材のページから切り出し・写真・トリミング）' : '解説の画像を追加する'" @click="editing = true">{{ it.hasAnswerImage ? (isExam ? '図解の画像を編集' : isMath ? '解説の画像を編集' : '教材の画像を編集') : '解説の画像を追加' }}</button>
         <span v-if="it.customImages?.includes('answer')" class="cq-custom">差し替え済み</span>
       </div>
       <div v-if="isMath && subs" class="cq-ja2">
@@ -809,5 +897,168 @@ function longOptions(s: SubQuestion): boolean {
   border-color: #f0b8be;
   color: #c0444f;
   background: #fef6f7;
+}
+/* ---- 過去問（資格学習） ---- */
+.cq-kind.exam {
+  background: #eaf3fb;
+  color: #2f6fa8;
+}
+.ex-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+.ex-head .cq-label {
+  margin: 0;
+}
+.ex-field {
+  padding: 2px 9px;
+  border-radius: 99px;
+  font-size: 11px;
+  font-weight: 700;
+  background: #eef1f6;
+  color: #5b6b8c;
+}
+.ex-field.T {
+  background: #eaf3fb;
+  color: #2f6fa8;
+}
+.ex-field.M {
+  background: #eef7f0;
+  color: #3a8a5c;
+}
+.ex-field.S {
+  background: #fff4e5;
+  color: #b7681a;
+}
+.ex-view {
+  display: flex;
+  margin-left: auto;
+  border: 1px solid #e3e6ea;
+  border-radius: 9px;
+  overflow: hidden;
+}
+.ex-view button {
+  min-height: 30px;
+  padding: 4px 12px;
+  border: none;
+  background: #fff;
+  color: var(--mut);
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  font-family: inherit;
+}
+.ex-view button.on {
+  background: #1c2024;
+  color: #fff;
+}
+.ex-q {
+  margin: 0;
+  font-size: 16.5px;
+  line-height: 1.8;
+  color: #1c2024;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.ex-fig {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #f8f9fb;
+  border: 1px solid #eceef1;
+  font-size: 14px;
+  line-height: 1.7;
+  color: #374151;
+  overflow-x: auto;
+}
+.ex-fig-t {
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.ex-fig-tbl table {
+  border-collapse: collapse;
+  margin: 4px 0;
+}
+.ex-fig-tbl td {
+  padding: 3px 10px;
+  border: 1px solid #d8dce1;
+  background: #fff;
+  white-space: nowrap;
+}
+.ex-origfig {
+  margin-top: 10px;
+}
+.ex-origfig .cq-img {
+  margin-top: 8px;
+}
+.cq-img.ex-orig {
+  max-width: 860px;
+}
+.ex-opts {
+  margin-top: 16px;
+}
+.ex-num {
+  font-size: 15px;
+}
+.ex-opts .cq-opt {
+  text-align: left;
+  white-space: pre-wrap;
+  line-height: 1.6;
+}
+.ex-ans {
+  margin-top: 16px;
+}
+.ex-correct {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 15px;
+  color: #1c2024;
+}
+.ex-anslab {
+  display: inline-block;
+  margin-right: 8px;
+  padding: 1px 8px;
+  border-radius: 6px;
+  background: #eef0f9;
+  color: #3b50cc;
+  font-size: 11.5px;
+  font-weight: 700;
+  vertical-align: 2px;
+}
+.ex-ansletter {
+  font-size: 20px;
+  color: #3b50cc;
+}
+.ex-point {
+  margin-top: 10px;
+  padding: 8px 12px;
+  border-left: 3px solid #f0b45a;
+  border-radius: 0 8px 8px 0;
+  background: #fffaf2;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.65;
+  color: #5a4520;
+}
+.ex-point .ex-anslab {
+  background: #fdebd0;
+  color: #b7681a;
+}
+.ex-explain {
+  margin-top: 10px;
+  font-size: 14px;
+  line-height: 1.85;
+  color: #374151;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.cq-img.ex-zukai {
+  margin-top: 12px;
+  max-width: 640px;
 }
 </style>

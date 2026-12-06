@@ -1088,16 +1088,18 @@ export interface GrammarBook {
   due?: number
 }
 
-// ===== 学習カード（鉄緑会 英文法の覚える表現・例文、合格る確率・合格る計算の問題） =====
-/** phrase=囲みの中の覚える表現 / example=例文 / problem=画像の問題 */
-export type CardKind = 'phrase' | 'example' | 'problem'
-/** 出題形式: translate=和訳（4 択） / fill=空所補充（空所ごとに 4 択） / ja2en=意味→表現 / en2ja=表現→意味（囲みの行ごとに 4 択） / image=問題画像→答えを 4 択（読めない問題は解説画像で自己判定） */
-export type CardMode = 'translate' | 'fill' | 'ja2en' | 'en2ja' | 'image'
+// ===== 学習カード（鉄緑会 英文法の覚える表現・例文、合格る確率・合格る計算の問題、資格試験の過去問） =====
+/** phrase=囲みの中の覚える表現 / example=例文 / problem=画像の問題 / exam=資格試験の過去問（ア〜エの 4 択。問題文・選択肢は文字、原本の切り抜きつき） */
+export type CardKind = 'phrase' | 'example' | 'problem' | 'exam'
+/** 出題形式: translate=和訳（4 択） / fill=空所補充（空所ごとに 4 択） / ja2en=意味→表現 / en2ja=表現→意味（囲みの行ごとに 4 択） / image=問題画像→答えを 4 択（読めない問題は解説画像で自己判定） / exam=過去問（ア〜エ） */
+export type CardMode = 'translate' | 'fill' | 'ja2en' | 'en2ja' | 'image' | 'exam'
+/** 学習カードの教科: english=英語学習 / math=数学学習 / cert=資格学習 */
+export type CardSubject = 'english' | 'math' | 'cert'
 
 export interface CardDeck {
   id: number
   key: string
-  subject: 'english' | 'math'
+  subject: CardSubject
   name: string
   shortName: string
   studentOnly: boolean
@@ -1156,6 +1158,22 @@ export interface CardItem {
     label?: string
     problemPages?: number[]
     answerPages?: number[]
+    /** 過去問（exam）: 問番号 */
+    q?: number
+    /** 過去問: 分野 T=テクノロジ / M=マネジメント / S=ストラテジ */
+    field?: 'T' | 'M' | 'S'
+    /** 過去問: 問題中の図表を文字にしたもの（｜区切りの行は表） */
+    figure?: string
+    /** 過去問: 選択肢 ア・イ・ウ・エ の順 */
+    choices?: string[]
+    /** 過去問: 正解（ア〜エ） */
+    answer?: string
+    /** 過去問: 要点 */
+    point?: string
+    /** 過去問: 解説 */
+    explain?: string
+    /** 過去問: 文字起こしの要確認メモ（選択肢が図のときなど） */
+    check?: string
   } | null
   page: number | null
   bookPage: string | null

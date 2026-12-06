@@ -93,6 +93,7 @@ const activeKey = computed(() => {
     record: 'record',
     english: 'english',
     math: 'math',
+    cert: 'cert',
     quiz: 'english',
     vocabulary: 'english',
     review: 'english',

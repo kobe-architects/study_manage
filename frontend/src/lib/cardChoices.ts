@@ -4,6 +4,7 @@
 //   囲み・意味→表現（ja2en）／表現→意味（en2ja）… 囲みの 1 行ずつが小問。囲み 1 つを 1 枚のカードとしてまとめて答える
 //     （誤答は同じ週の他の囲みの行。同じ囲みの行は使わない）
 //   問題（image。合格るの例題）… OCR で読んだ答えと、数値を変えた誤答（データに入っている extra.subs）
+//   過去問（exam。資格学習）… ア〜エ（原本の並びのまま混ぜない。答えは記号）
 // 選択肢の並びはカードごとに決まった乱数で混ぜる（描き直しても変わらない）。組み立てられないカード（和訳の無い例文、表だけの囲み、
 // 答えが読めなかった問題）は null を返し、従来どおり「答えを見る → ○／×」の自己判定で出題する。
 import type { CardItem, CardMode } from '@/types'
@@ -38,7 +39,10 @@ function shuffleWith<T>(arr: T[], rand: () => number): T[] {
   }
   return a
 }
-const MODE_SEED: Record<CardMode, number> = { translate: 1, fill: 2, ja2en: 3, en2ja: 4, image: 5 }
+const MODE_SEED: Record<CardMode, number> = { translate: 1, fill: 2, ja2en: 3, en2ja: 4, image: 5, exam: 6 }
+
+/** 過去問の選択肢の記号（この順に並べる。問題文や解説が「ア」「イ」で選択肢を指すので混ぜない） */
+export const EXAM_LETTERS = ['ア', 'イ', 'ウ', 'エ'] as const
 
 export function normalizeText(s: string): string {
   return s
@@ -113,6 +117,14 @@ export function buildSubQuestions(item: CardItem, mode: CardMode, pool: CardItem
   const rand = rng(item.id * 7919 + MODE_SEED[mode] * 104729)
   const sameChapter = (c: CardItem) => c.id !== item.id && c.chapterNo === item.chapterNo
   const other = (c: CardItem) => c.id !== item.id && c.chapterNo !== item.chapterNo
+
+  // ---- 資格試験の過去問: ア〜エ（並びは原本のまま。選択肢は記号で持ち、本文は extra.choices） ----
+  if (item.kind === 'exam') {
+    const ans = item.extra?.answer
+    const choices = item.extra?.choices ?? []
+    if (!ans || !EXAM_LETTERS.includes(ans as (typeof EXAM_LETTERS)[number]) || choices.length < 2) return null
+    return [{ key: 'q', label: null, prompt: null, answer: ans, options: [...EXAM_LETTERS] }]
+  }
 
   // ---- 問題（合格る）: データの答えと誤答 ----
   if (item.kind === 'problem' || mode === 'image') {

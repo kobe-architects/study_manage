@@ -1,6 +1,6 @@
 import client from '@/api/client'
 import type { SheetMarks } from '@/lib/checkSheet'
-import type { CardDeck, CardItem, CardMode, CardStat } from '@/types'
+import type { CardDeck, CardItem, CardMode, CardStat, CardSubject } from '@/types'
 
 /** 束に対応する教材の PDF（画像の切り出し元） */
 export interface CardPdf {
@@ -18,7 +18,7 @@ export interface CardImageState {
 
 /** 学習カード（鉄緑会 英文法・合格る確率・合格る計算）の API。生徒専用 */
 export const cardsApi = {
-  async decks(subject?: 'english' | 'math'): Promise<CardDeck[]> {
+  async decks(subject?: CardSubject): Promise<CardDeck[]> {
     const { data } = await client.get('/cards/decks', { params: subject ? { subject } : undefined })
     return data.data
   },

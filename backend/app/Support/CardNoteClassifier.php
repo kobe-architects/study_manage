@@ -19,6 +19,8 @@ use App\Models\Subject;
  *   見つからなければ大分類「束の名前」（無ければ作る）の下に、章名の中分類を作る
  * - デッキ: 束の短い名前（「合格る確率」「スタサプ 数Ⅰ」。無ければ作る）
  * - 出典: 束に登録した教材名（resource_book_title）に一致する教材（個別学習一覧データ）があればそれ、無ければ文字列
+ * 資格学習の過去問（subject=cert）: 科目は名前に「情報」→「資格」を含むもの。中分類は分類（セキュリティ など）の名前で探し、
+ *   無ければ大分類「束の名前」の下に分類の名前で作る。見出しは「令和7年度秋期 問1 セキュリティ」
  */
 class CardNoteClassifier
 {
@@ -32,6 +34,10 @@ class CardNoteClassifier
         $chapterName = self::stripNo((string) $item->chapter);
         $sectionName = self::stripNo((string) $item->section);
         $label = trim((string) ($item->extra['label'] ?? '')) ?: ('No.'.$item->no);
+        $isCert = $deck->subject === 'cert';
+        if ($isCert) {
+            $label = trim($item->chapter.' '.$label);
+        }
         $out = [
             'subject_id' => null, 'major_category_id' => null, 'mid_category_id' => null, 'study_item_id' => null,
             'mistake_deck_id' => self::deck($userId, $deck)->id,
@@ -50,11 +56,26 @@ class CardNoteClassifier
             $out['source'] = $deck->name;
         }
 
-        $subject = Subject::where('user_id', $userId)->where('name', 'like', '%数学%')->orderBy('sort_order')->orderBy('id')->first();
+        $subject = null;
+        foreach ($isCert ? ['情報', '資格'] : ['数学'] as $word) {
+            $subject = Subject::where('user_id', $userId)->where('name', 'like', '%'.$word.'%')->orderBy('sort_order')->orderBy('id')->first();
+            if ($subject !== null) {
+                break;
+            }
+        }
         if ($subject === null) {
             return $out; // 科目「その他」（分類なし）
         }
         $out['subject_id'] = $subject->id;
+
+        if ($isCert) {
+            // 過去問は試験回でなく分類（セキュリティ・データベース など）で分ける
+            $mid = self::findMid($subject, $deck, [$sectionName]) ?? self::ensureMid($subject, $deck, $sectionName !== '' ? $sectionName : $deck->name);
+            $out['major_category_id'] = $mid->major_category_id;
+            $out['mid_category_id'] = $mid->id;
+
+            return $out;
+        }
 
         // 節名 → 章名 → 束の名前の語（「合格る確率＋場合の数」→ 確率・場合の数）の順で合う中分類を探す
         $hints = array_values(array_filter(preg_split('/[＋+・\/／\s]+/u', (string) preg_replace('/^合格る|^スタディサプリ.*数学|例題$/u', '', $deck->name)) ?: []));

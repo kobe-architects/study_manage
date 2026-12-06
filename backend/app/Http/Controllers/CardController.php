@@ -109,7 +109,7 @@ class CardController extends Controller
         return response()->json(['data' => ['bookId' => $book?->id, 'pdfs' => $pdfs]]);
     }
 
-    /** 問題・解答の画像（PDF から切り出した JPEG。storage/app/private/cards/ 以下）。生徒が差し替えた画像があればそちら */
+    /** 問題・解答の画像（PDF から切り出した JPEG。過去問の図解は PNG。storage/app/private/cards/ 以下）。生徒が差し替えた画像があればそちら */
     public function image(Request $request, CardItem $item, string $kind): BinaryFileResponse
     {
         $custom = CardItemImage::where('user_id', $request->user()->id)->where('card_item_id', $item->id)->where('kind', $kind)->first();
@@ -123,8 +123,9 @@ class CardController extends Controller
         abort_unless($col !== null && $item->{$col}, 404);
         $path = storage_path('app/private/cards/'.$item->{$col});
         abort_unless(is_file($path), 404);
+        $type = str_ends_with(strtolower($path), '.png') ? 'image/png' : 'image/jpeg';
 
-        return response()->file($path, ['Content-Type' => 'image/jpeg', 'Cache-Control' => 'private, max-age=86400']);
+        return response()->file($path, ['Content-Type' => $type, 'Cache-Control' => 'private, max-age=86400']);
     }
 
     /**

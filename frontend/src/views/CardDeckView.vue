@@ -5,7 +5,8 @@
  * 回答は 1 枚ごとにサーバーへ記録し（解答時間つき）、忘却曲線の復習状態が更新される。
  * 「今日の復習」は復習期限が来ているカードだけを期限の古い順に出す。1 回の出題は「出題履歴」に残る。
  * 数学の例題は解答後に「間違いノートを作成」（問題の切り抜き・正解・解説を 1 ページに。分類とデッキは自動。作成済みなら開く）。
- * 英語学習（EnglishView）・数学学習（MathView）のタブの中で使う。deckKey で束を指定する。
+ * 英語学習（EnglishView）・数学学習（MathView）・資格学習（CertView）のタブの中で使う。deckKey で束を指定する。
+ * 資格学習の過去問（kind=exam）は試験回（章）に加えて分野（テクノロジ／マネジメント／ストラテジ）・分類で絞り込める。
  */
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
@@ -27,9 +28,9 @@ import { QuestionTimer } from '@/lib/quizTimer'
 import { playResultSound } from '@/lib/sound'
 import { useAuthStore } from '@/stores/auth'
 import { useUiStore } from '@/stores/ui'
-import type { CardDeck, CardItem, CardKind, CardMode, CardStat } from '@/types'
+import type { CardDeck, CardItem, CardKind, CardMode, CardStat, CardSubject } from '@/types'
 
-const props = defineProps<{ deckKey: string; subject: 'english' | 'math' }>()
+const props = defineProps<{ deckKey: string; subject: CardSubject }>()
 const ui = useUiStore()
 const auth = useAuthStore()
 const router = useRouter()
@@ -75,6 +76,10 @@ onBeforeUnmount(() => {
 watch(() => props.deckKey, () => load())
 
 const isMath = computed(() => props.subject === 'math')
+const isCert = computed(() => props.subject === 'cert')
+/** 章の呼び方（英語=週・数学=章・資格=試験回）と数え方 */
+const chapLabel = computed(() => (isCert.value ? '試験回' : isMath.value ? '章' : '週'))
+const unit = computed(() => (isMath.value || isCert.value ? '問' : '枚'))
 
 // ---- 章 ----
 const chapters = computed(() => {
@@ -138,13 +143,14 @@ const KIND_INFO: Record<CardKind, { label: string; bg: string; fg: string }> = {
   phrase: { label: '表現', bg: '#eef1f6', fg: '#5b6b8c' },
   example: { label: '例文', bg: '#eef7f0', fg: '#3a8a5c' },
   problem: { label: '問題', bg: '#fff4e5', fg: '#b7681a' },
+  exam: { label: '過去問', bg: '#eaf3fb', fg: '#2f6fa8' },
 }
 const kindCounts = computed(() => {
   const m: Partial<Record<CardKind, number>> = {}
   for (const c of all.value) m[c.kind] = (m[c.kind] ?? 0) + 1
   return m
 })
-const kinds = computed(() => (['phrase', 'example', 'problem'] as CardKind[]).filter((k) => kindCounts.value[k]))
+const kinds = computed(() => (['phrase', 'example', 'problem', 'exam'] as CardKind[]).filter((k) => kindCounts.value[k]))
 const kindSel = ref<CardKind[]>([])
 function toggleKind(k: CardKind) {
   kindSel.value = kindSel.value.includes(k) ? kindSel.value.filter((x) => x !== k) : [...kindSel.value, k]
@@ -169,13 +175,52 @@ watch([exMode, phMode], () => {
 })
 /** カードごとの出題形式 */
 function modeOf(c: CardItem): CardMode {
+  if (c.kind === 'exam') return 'exam'
   if (c.kind === 'problem') return 'image'
   // 空所（太字）の無い例文は和訳で出す
   if (c.kind === 'example') return exMode.value === 'fill' && !(c.extra?.blanks ?? []).length ? 'translate' : exMode.value
   if (!c.back) return 'en2ja' // 表（画像だけ）などは表現→画像
   return phMode.value
 }
-const MODE_LABEL: Record<CardMode, string> = { translate: '和訳', fill: '空所補充', ja2en: '意味→表現', en2ja: '表現→意味', image: '問題' }
+const MODE_LABEL: Record<CardMode, string> = { translate: '和訳', fill: '空所補充', ja2en: '意味→表現', en2ja: '表現→意味', image: '問題', exam: '過去問' }
+
+// ---- 過去問の分野・分類（資格学習） ----
+const FIELDS: { key: 'T' | 'M' | 'S'; label: string }[] = [
+  { key: 'T', label: 'テクノロジ' },
+  { key: 'M', label: 'マネジメント' },
+  { key: 'S', label: 'ストラテジ' },
+]
+const fieldCounts = computed(() => {
+  const m: Record<string, number> = {}
+  for (const c of all.value) if (c.extra?.field) m[c.extra.field] = (m[c.extra.field] ?? 0) + 1
+  return m
+})
+const hasFields = computed(() => Object.keys(fieldCounts.value).length > 0)
+const fieldSel = ref<string[]>([])
+function toggleField(k: string) {
+  fieldSel.value = fieldSel.value.includes(k) ? fieldSel.value.filter((x) => x !== k) : [...fieldSel.value, k]
+  // 選んだ分野に無い分類は外す
+  if (category.value && !categories.value.some((c) => c.name === category.value)) category.value = ''
+}
+/** 分類（分野の順 → 件数の多い順）。分野で絞っているときはその分野の分類だけ */
+const categories = computed(() => {
+  const m = new Map<string, { name: string; field: string; n: number }>()
+  for (const c of all.value) {
+    if (!c.extra?.field || !c.section) continue
+    if (fieldSel.value.length && !fieldSel.value.includes(c.extra.field)) continue
+    const x = m.get(c.section) ?? { name: c.section, field: c.extra.field, n: 0 }
+    x.n++
+    m.set(c.section, x)
+  }
+  const order = { T: 0, M: 1, S: 2 } as Record<string, number>
+  return Array.from(m.values()).sort((a, b) => (order[a.field] ?? 9) - (order[b.field] ?? 9) || b.n - a.n)
+})
+const category = ref('')
+function matchField(c: CardItem): boolean {
+  if (!hasFields.value) return true
+  if (fieldSel.value.length && !fieldSel.value.includes(c.extra?.field ?? '')) return false
+  return !category.value || c.section === category.value
+}
 
 // ---- 出題対象・順・数 ----
 type Target = 'all' | 'unanswered' | 'incorrect' | 'unsure' | 'due'
@@ -208,6 +253,7 @@ const pool = computed(() => {
     (c) =>
       (rangeActive.value ? c.no >= Number(range.from) && c.no <= Number(range.to) : chapSel.value[c.chapterNo]) &&
       (!kindSel.value.length || kindSel.value.includes(c.kind)) &&
+      matchField(c) &&
       matchTarget(c),
   )
   // 復習は期限の古い順
@@ -234,7 +280,7 @@ async function openSheet() {
   try {
     const data = await cardsApi.checksheet(deck.value.id)
     const d = new Date()
-    const targets = rangeActive.value || selectedChapCount.value < chapters.value.length || kindSel.value.length ? new Set(all.value.filter((c) => (rangeActive.value ? c.no >= Number(range.from) && c.no <= Number(range.to) : chapSel.value[c.chapterNo]) && (!kindSel.value.length || kindSel.value.includes(c.kind))).map((c) => c.id)) : null
+    const targets = rangeActive.value || selectedChapCount.value < chapters.value.length || kindSel.value.length || fieldSel.value.length || category.value ? new Set(all.value.filter((c) => (rangeActive.value ? c.no >= Number(range.from) && c.no <= Number(range.to) : chapSel.value[c.chapterNo]) && (!kindSel.value.length || kindSel.value.includes(c.kind)) && matchField(c)).map((c) => c.id)) : null
     // 個別学習データで章・週単位に登録した学習記録は章の見出しに付ける（カード単位の記録は marks に合わせてある）
     const spec = attachRecordMarks(buildCardSheetSpec(deck.value, all.value, targets, data.marks, auth.user?.name ?? '', `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()}`), data)
     const ok = openCheckSheet(spec)
@@ -498,6 +544,7 @@ function retryIncorrect() {
 }
 /** 結果一覧・リスト用の表示 */
 function preview(c: CardItem): string {
+  if (c.kind === 'exam') return `${c.extra?.label ?? ''} ${c.front}`.trim()
   if (c.kind === 'problem') return `${c.section ?? ''} ${c.front}`.trim()
   if (c.kind === 'phrase' && c.extra?.rows?.length) return `${c.extra.rows.map((r) => r.en).join(' ／ ')}`
   return c.front
@@ -566,11 +613,11 @@ watch([listQ, listChapter, listStatus], () => (listLimit.value = 60))
         <div class="card" style="padding: 20px">
           <div style="display: flex; align-items: center; gap: 8px; margin-bottom: 14px">
             <div style="font-size: 15px; font-weight: 700">出題設定</div>
-            <HelpTip :text="isMath ? '章・出題対象で絞り込み、「開始」で全画面で 1 問ずつ解きます。例題の画像を見て解き、小問ごとに答えを 4 つから選んで「解答」。解答後は「詳細を表示」で解説の画像を見られます。\n答えを読み取れなかった例題は「答えを見る」で解説を表示して ○／× を自分で付けます。読み取った答えが違うときは「正解にする／不正解にする」で直せます。\n正解でも自信がなければ「あいまい」を付けられます（チェックシートでは青の日付）。\n回答は忘却曲線に沿って次の復習日が決まり、期限が来ると「今日の復習」に数えられます。' : '週・種類・形式・出題対象で絞り込み、「開始」で全画面で 1 枚ずつ解答します。すべて 4 択です。\n例文は「和訳」（正しい和訳を選ぶ）か「空所補充」（太字の語に入る語句を選ぶ）、囲みの表現は「意味→表現」か「表現→意味」で、囲み 1 つを 1 枚として行ごとに選びます（全部正解で正解）。\n正解でも自信がなければ「あいまい」を付けられます（チェックシートでは青の日付）。\n回答は忘却曲線に沿って次の復習日が決まり、期限が来ると「今日の復習」に数えられます。'" />
+            <HelpTip :text="isCert ? '試験回・分野・分類・出題対象で絞り込み、「開始」で全画面で 1 問ずつ解きます。ア〜エのボタンで回答します（選択肢の文をタップすると消去法の取り消し線）。\n問題は「文字」（文字起こし）と「原本」（問題冊子の切り抜き）を切り替えられます。図表のある問題は文字の下に原本の図も出ます。\n解答後に正解・要点・解説・図解を表示します。正解でも自信がなければ「あいまい」を付けられます（チェックシートでは青の日付）。\n回答は忘却曲線に沿って次の復習日が決まり、期限が来ると「今日の復習」に数えられます。' : isMath ? '章・出題対象で絞り込み、「開始」で全画面で 1 問ずつ解きます。例題の画像を見て解き、小問ごとに答えを 4 つから選んで「解答」。解答後は「詳細を表示」で解説の画像を見られます。\n答えを読み取れなかった例題は「答えを見る」で解説を表示して ○／× を自分で付けます。読み取った答えが違うときは「正解にする／不正解にする」で直せます。\n正解でも自信がなければ「あいまい」を付けられます（チェックシートでは青の日付）。\n回答は忘却曲線に沿って次の復習日が決まり、期限が来ると「今日の復習」に数えられます。' : '週・種類・形式・出題対象で絞り込み、「開始」で全画面で 1 枚ずつ解答します。すべて 4 択です。\n例文は「和訳」（正しい和訳を選ぶ）か「空所補充」（太字の語に入る語句を選ぶ）、囲みの表現は「意味→表現」か「表現→意味」で、囲み 1 つを 1 枚として行ごとに選びます（全部正解で正解）。\n正解でも自信がなければ「あいまい」を付けられます（チェックシートでは青の日付）。\n回答は忘却曲線に沿って次の復習日が決まり、期限が来ると「今日の復習」に数えられます。'" />
           </div>
 
           <div class="row-between" style="margin-bottom: 6px">
-            <div class="lab" style="margin: 0">{{ isMath ? '章' : '週' }} <span style="color: var(--faint); font-weight: 400">（{{ selectedChapCount }}/{{ chapters.length }}）</span></div>
+            <div class="lab" style="margin: 0">{{ chapLabel }} <span style="color: var(--faint); font-weight: 400">（{{ selectedChapCount }}/{{ chapters.length }}）</span></div>
             <span style="display: flex; gap: 12px">
               <button class="link-btn" @click="allChap">全選択</button>
               <button class="link-btn" style="color: #9aa1ab" @click="clearChap">解除</button>
@@ -601,7 +648,21 @@ watch([listQ, listChapter, listStatus], () => (listLimit.value = 60))
             </div>
           </template>
 
-          <template v-if="!isMath">
+          <template v-if="hasFields">
+            <div class="lab" style="margin-top: 12px">分野</div>
+            <div class="chips">
+              <button v-for="f in FIELDS.filter((x) => fieldCounts[x.key])" :key="f.key" class="chip" :class="{ on: fieldSel.includes(f.key) }" @click="toggleField(f.key)">
+                {{ f.label }}<span class="chip-n">{{ fieldCounts[f.key] }}</span>
+              </button>
+            </div>
+            <div class="lab" style="margin-top: 12px">分類</div>
+            <select v-model="category" class="mini-select cat-select">
+              <option value="">すべての分類</option>
+              <option v-for="c in categories" :key="c.name" :value="c.name">{{ c.name }}（{{ c.n }}）</option>
+            </select>
+          </template>
+
+          <template v-if="!isMath && !isCert">
             <div style="display: flex; gap: 14px; margin-top: 12px; flex-wrap: wrap">
               <div v-if="kindCounts.example" style="flex: 1; min-width: 150px">
                 <div class="lab">例文の形式</div>
@@ -646,7 +707,7 @@ watch([listQ, listChapter, listStatus], () => (listLimit.value = 60))
             </div>
           </div>
 
-          <button class="start-btn" :disabled="loading || !pool.length" @click="start">開始（{{ startCount }}{{ isMath ? '問' : '枚' }}<span v-if="wantCount && wantCount < pool.length" style="font-weight: 500; opacity: 0.8"> / 対象 {{ pool.length }}</span>）</button>
+          <button class="start-btn" :disabled="loading || !pool.length" @click="start">開始（{{ startCount }}{{ unit }}<span v-if="wantCount && wantCount < pool.length" style="font-weight: 500; opacity: 0.8"> / 対象 {{ pool.length }}</span>）</button>
 
           <SessionHistory ref="history" v-if="deck" kind="card" :ref-id="deck.id" :mode-label="(m) => (m === 'review' ? '復習' : m === 'mixed' ? '混合' : MODE_LABEL[m as CardMode] ?? m ?? '')" style="margin-top: 16px" />
         </div>
@@ -658,7 +719,7 @@ watch([listQ, listChapter, listStatus], () => (listLimit.value = 60))
               <input v-model="listQ" placeholder="内容・番号で検索" enterkeyhint="search" class="search" />
             </div>
             <select v-model="listChapter" class="mini-select">
-              <option :value="0">{{ isMath ? '全章' : '全週' }}</option>
+              <option :value="0">全{{ chapLabel }}</option>
               <option v-for="c in chapters" :key="c.no" :value="c.no">{{ c.name }}</option>
             </select>
             <select v-model="listStatus" class="mini-select">
@@ -677,7 +738,7 @@ watch([listQ, listChapter, listStatus], () => (listLimit.value = 60))
             <button v-for="c in listRows" :key="c.id" class="qrow" @click="startFrom(c)">
               <span class="q-no dm">{{ c.no }}</span>
               <span class="q-fmt" :style="{ background: KIND_INFO[c.kind].bg, color: KIND_INFO[c.kind].fg }">{{ KIND_INFO[c.kind].label }}</span>
-              <span class="q-text" :class="{ dm: c.kind !== 'problem' }">{{ preview(c) }}</span>
+              <span class="q-text" :class="{ dm: c.kind !== 'problem' && c.kind !== 'exam' }">{{ preview(c) }}</span>
               <span v-if="c.stat?.review?.isDue" class="q-due">復習</span>
               <span class="q-st" :style="{ color: statusOf(c).c }">{{ statusOf(c).t }}</span>
             </button>
@@ -707,8 +768,8 @@ watch([listQ, listChapter, listStatus], () => (listLimit.value = 60))
               <span class="q-fmt" :style="{ background: KIND_INFO[c.kind].bg, color: KIND_INFO[c.kind].fg }">{{ KIND_INFO[c.kind].label }}</span>
               <span style="font-size: 11px; color: var(--faint)">{{ c.chapter }}</span>
             </div>
-            <div :class="{ dm: c.kind !== 'problem' }" style="font-size: 13.5px; line-height: 1.6">{{ preview(c) }}</div>
-            <div v-if="c.back && c.kind !== 'problem'" style="font-size: 13px; color: var(--primary); font-weight: 600; margin-top: 2px">{{ c.back }}</div>
+            <div :class="{ dm: c.kind !== 'problem' && c.kind !== 'exam' }" style="font-size: 13.5px; line-height: 1.6">{{ preview(c) }}</div>
+            <div v-if="c.back && c.kind !== 'problem'" style="font-size: 13px; color: var(--primary); font-weight: 600; margin-top: 2px">{{ c.kind === 'exam' ? `正解 ${c.extra?.answer ?? ''}　${c.back}` : c.back }}</div>
             <div v-if="c.stat?.review" style="font-size: 11px; color: var(--faint); margin-top: 2px">次回: {{ c.stat.review.intervalLabel }}後</div>
           </div>
         </div>
@@ -722,8 +783,8 @@ watch([listQ, listChapter, listStatus], () => (listLimit.value = 60))
               <span class="q-fmt" :style="{ background: KIND_INFO[c.kind].bg, color: KIND_INFO[c.kind].fg }">{{ KIND_INFO[c.kind].label }}</span>
               <span style="font-size: 11px; color: var(--faint)">{{ c.chapter }}</span>
             </div>
-            <div :class="{ dm: c.kind !== 'problem' }" style="font-size: 13.5px; line-height: 1.6">{{ preview(c) }}</div>
-            <div v-if="c.back && c.kind !== 'problem'" style="font-size: 13px; color: var(--primary); font-weight: 600; margin-top: 2px">{{ c.back }}</div>
+            <div :class="{ dm: c.kind !== 'problem' && c.kind !== 'exam' }" style="font-size: 13.5px; line-height: 1.6">{{ preview(c) }}</div>
+            <div v-if="c.back && c.kind !== 'problem'" style="font-size: 13px; color: var(--primary); font-weight: 600; margin-top: 2px">{{ c.kind === 'exam' ? `正解 ${c.extra?.answer ?? ''}　${c.back}` : c.back }}</div>
             <div v-if="c.stat?.review" style="font-size: 11px; color: var(--faint); margin-top: 2px">次回: {{ c.stat.review.intervalLabel }}後</div>
           </div>
         </div>
@@ -738,7 +799,7 @@ watch([listQ, listChapter, listStatus], () => (listLimit.value = 60))
 
     <!-- ============ QUIZ（全画面） ============ -->
     <Transition name="ui-modal">
-      <QuizFullscreen v-if="phase === 'quiz' && current" :progress="progress" :counter="`${quiz.index + 1}/${quiz.list.length}`" :fixed="!needsSubmit" :wide="isMath" @close="exitQuiz">
+      <QuizFullscreen v-if="phase === 'quiz' && current" :progress="progress" :counter="`${quiz.index + 1}/${quiz.list.length}`" :fixed="!needsSubmit" :wide="isMath || isCert" @close="exitQuiz">
         <CardQuestion
           ref="cardRef"
           :key="current.id + ':' + currentMode"
@@ -754,8 +815,8 @@ watch([listQ, listChapter, listStatus], () => (listLimit.value = 60))
           @image-changed="Object.assign(current, $event)"
         />
         <div v-if="currentResult && current.stat?.review" class="next-chip">次の復習: {{ current.stat.review.intervalLabel }}後<span v-if="currentResult.elapsedMs !== null">　・　解答 {{ fmtSec(currentResult.elapsedMs) }}</span></div>
-        <!-- 数学の例題: 間違いノートを作成（解答前でも可。問題の切り抜き・正解・解説を 1 ページに。分類とデッキは自動）。作成済みならそのページを開く -->
-        <div v-if="current.kind === 'problem'" class="note-row">
+        <!-- 数学の例題・資格の過去問: 間違いノートを作成（解答前でも可。問題の切り抜き・正解・解説を 1 ページに。分類とデッキは自動）。作成済みならそのページを開く -->
+        <div v-if="current.kind === 'problem' || current.kind === 'exam'" class="note-row">
           <button class="note-btn" :class="{ made: !!current.noteId }" :disabled="noteBusy !== null" @click="makeNote(current, currentResult)">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4h11l3 3v13H5z" /><path d="M9 4v5h6V4" /><path d="M8 14h8M8 17h5" /></svg>
             {{ noteLabel(current) }}
@@ -1055,6 +1116,12 @@ button.vstat.due:disabled .due-go {
   font-size: 12.5px;
   background: #fff;
   max-width: 200px;
+}
+.cat-select {
+  width: 100%;
+  max-width: none;
+  min-height: 38px;
+  font-size: 13px;
 }
 .qlist {
   display: flex;
