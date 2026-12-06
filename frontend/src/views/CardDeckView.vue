@@ -29,7 +29,7 @@ import { buildCardSheetSpec } from '@/lib/cardSheet'
 import { attachRecordMarks, openCheckSheet } from '@/lib/checkSheet'
 import { shuffle } from '@/lib/design'
 import { saveFile } from '@/lib/native'
-import { cardCache, mistakeNoteExists } from '@/lib/noteLink'
+import { cardCache, mistakeNoteExists, openInTab, releaseTab, reserveTab } from '@/lib/noteLink'
 import { QuestionTimer } from '@/lib/quizTimer'
 import { playResultSound } from '@/lib/sound'
 import SeToggle from '@/components/SeToggle.vue'
@@ -574,12 +574,19 @@ async function makeNote(c: CardItem, result: CardAnswerResult | null) {
   noteBusy.value = c.id
   try {
     if (c.noteId) {
+      // 新しいタブで開く（出題はこのタブで続けられる）。ポップアップで止められないよう、確かめる前に空のタブを開いておく
+      const tab = reserveTab()
       // 一覧で削除済み（別の端末で削除した場合も）なら作り直せるように、開く前にサーバーに実在を確かめる
       if (await mistakeNoteExists(c.noteId)) {
-        finishSession()
-        router.push({ name: 'mistake-edit', params: { id: c.noteId } })
+        const href = router.resolve({ name: 'mistake-edit', params: { id: c.noteId } }).href
+        if (!openInTab(tab, href)) {
+          // タブを開けない環境では従来どおりこのタブで開く
+          finishSession()
+          router.push(href)
+        }
         return
       }
+      releaseTab(tab)
       c.noteId = null
     }
     const { note, created } = await createCardNote(c, result, deck.value?.name ?? null)

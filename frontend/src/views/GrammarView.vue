@@ -23,7 +23,7 @@ import { CIRCLED, FORMATS, FORMAT_INFO, chapterParts, noText, plainText, questio
 import { attachRecordMarks, openCheckSheet } from '@/lib/checkSheet'
 import { buildFirstStepSheetSpec } from '@/lib/firstStepSheet'
 import { createGrammarNote } from '@/lib/grammarNote'
-import { mistakeNoteExists } from '@/lib/noteLink'
+import { mistakeNoteExists, openInTab, releaseTab, reserveTab } from '@/lib/noteLink'
 import { saveFile } from '@/lib/native'
 import { buildBookSheetSpec, buildGrammarSheetSpec } from '@/lib/grammarSheet'
 import { playResultSound } from '@/lib/sound'
@@ -497,12 +497,19 @@ async function makeNote(q: GrammarQuestion, result: GrammarAnswerResult | null) 
   noteBusy.value = q.id
   try {
     if (q.noteId) {
+      // 新しいタブで開く（出題はこのタブで続けられる）。ポップアップで止められないよう、確かめる前に空のタブを開いておく
+      const tab = reserveTab()
       // 一覧で削除済み（別の端末で削除した場合も）なら作り直せるように、開く前にサーバーに実在を確かめる
       if (await mistakeNoteExists(q.noteId)) {
-        finishSession()
-        router.push({ name: 'mistake-edit', params: { id: q.noteId } })
+        const href = router.resolve({ name: 'mistake-edit', params: { id: q.noteId } }).href
+        if (!openInTab(tab, href)) {
+          // タブを開けない環境では従来どおりこのタブで開く
+          finishSession()
+          router.push(href)
+        }
         return
       }
+      releaseTab(tab)
       q.noteId = null
     }
     const { note, created } = await createGrammarNote(q, result)

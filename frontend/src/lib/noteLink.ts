@@ -31,3 +31,27 @@ export async function mistakeNoteExists(noteId: number): Promise<boolean> {
     return false
   }
 }
+
+/**
+ * 間違いノートのページは新しいタブで開く（学習の画面はそのまま続けられるように。ユーザー指示 2026-12-07）。
+ * ページの実在をサーバーに確かめてから開くが、await の後の window.open はポップアップとして止められる（特に iPhone の Safari）ため、
+ * 押した直後に空のタブを開いておき（reserveTab）、確かめた後に行き先を入れる（openInTab）。開かなかったときは閉じる（releaseTab）。
+ */
+export function reserveTab(): Window | null {
+  try {
+    return window.open('', '_blank')
+  } catch {
+    return null
+  }
+}
+export function releaseTab(w: Window | null) {
+  if (w && !w.closed) w.close()
+}
+/** 予約したタブ（無ければ新しいタブ）で href を開く。タブを開けなかったら false（呼び出し側で同じタブに切り替える） */
+export function openInTab(w: Window | null, href: string): boolean {
+  if (w && !w.closed) {
+    w.location.href = href
+    return true
+  }
+  return !!window.open(href, '_blank')
+}
