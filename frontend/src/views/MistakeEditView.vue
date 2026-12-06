@@ -697,6 +697,18 @@ onBeforeUnmount(() => unblock.forEach((f) => f()))
   flex-shrink: 0;
   white-space: nowrap;
 }
+/* スマホ: 道具は幅が足りず「文字」などが右に隠れるため、1 行目は「一覧」と「項目」、道具はその下に幅いっぱいで出す（ユーザー指摘 2026-12-07） */
+@media (max-width: 640px) {
+  .top {
+    flex-wrap: wrap;
+    justify-content: space-between;
+    row-gap: 4px;
+  }
+  .tools-slot {
+    order: 3;
+    flex: 1 1 100%;
+  }
+}
 .back {
   display: flex;
   align-items: center;

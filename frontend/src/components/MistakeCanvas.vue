@@ -614,6 +614,8 @@ const textStyle = ref<TextStyle>(loadTextStyle())
 const selectedText = computed(() => (selected.value?.type === 'text' ? selected.value : null))
 /** 文字の見た目の道具を出すか（文字の枠を選んでいる、または文字の道具） */
 const showTextTools = computed(() => !!selectedText.value || tool.value === 'text')
+/** 道具ごとの設定（ペン・消しゴム・文字の見た目）があるか。スマホではこれを 2 行目に出す */
+const hasSub = computed(() => tool.value === 'pen' || tool.value === 'eraser' || showTextTools.value)
 /** 道具に表示する見た目（選んでいる枠があればその枠、無ければ次に作る枠の既定） */
 const curStyle = computed<TextStyle>(() => {
   const it = selectedText.value
@@ -725,17 +727,20 @@ function addTextBox() {
 }
 // ---- 道具の横スクロール（iPad ではタッチの既定動作を止めているので、指・Pencil のドラッグで自前でスクロールする） ----
 const toolsEl = ref<HTMLElement | null>(null)
-let tscroll: { id: number; x: number; left: number } | null = null
+let tscroll: { id: number; x: number; left: number; el: HTMLElement } | null = null
 function onToolsDown(e: PointerEvent) {
   if (e.pointerType === 'mouse' || !toolsEl.value) return
   // スライダー・チェックボックスの操作は横スクロールにしない
   if ((e.target as HTMLElement).closest('input, label')) return
-  tscroll = { id: e.pointerId, x: e.clientX, left: toolsEl.value.scrollLeft }
-  toolsEl.value.setPointerCapture(e.pointerId)
+  // スマホは行ごとに横スクロール（.trow）、それ以外は道具全体
+  const row = (e.target as HTMLElement).closest<HTMLElement>('.trow')
+  const el = row && row.scrollWidth > row.clientWidth ? row : toolsEl.value
+  tscroll = { id: e.pointerId, x: e.clientX, left: el.scrollLeft, el }
+  el.setPointerCapture(e.pointerId)
 }
 function onToolsMove(e: PointerEvent) {
-  if (!tscroll || tscroll.id !== e.pointerId || !toolsEl.value) return
-  toolsEl.value.scrollLeft = tscroll.left - (e.clientX - tscroll.x)
+  if (!tscroll || tscroll.id !== e.pointerId) return
+  tscroll.el.scrollLeft = tscroll.left - (e.clientX - tscroll.x)
 }
 function onToolsUp(e: PointerEvent) {
   if (tscroll?.id === e.pointerId) tscroll = null
@@ -938,7 +943,9 @@ onBeforeUnmount(() => {
     <!-- 道具（親のヘッダー中央へ Teleport。横に並べ、はみ出す分は横スクロール） -->
     <Teleport v-if="toolbarTo" :to="toolbarTo">
       <div ref="toolsEl" class="tools" @pointerdown="onToolsDown" @pointermove="onToolsMove" @pointerup="onToolsUp" @pointercancel="onToolsUp">
-        <div class="tg">
+        <!-- PC・iPad は 1 列（.trow は display: contents で並び順は order）。スマホは「道具」と「道具ごとの設定」を別の行にする（文字などが隠れないように） -->
+        <div class="trow tmain">
+        <div class="tg g-undo">
           <button class="tb" :disabled="!undoStack.length" title="戻す（Ctrl+Z）" @click="undo">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14l-4-4 4-4" /><path d="M5 10h9a5 5 0 0 1 0 10h-3" /></svg><span>戻す</span>
           </button>
@@ -947,7 +954,7 @@ onBeforeUnmount(() => {
           </button>
         </div>
 
-        <div class="tg">
+        <div class="tg g-tools">
           <button class="tb" :class="{ on: tool === 'select' }" title="選択・移動" @click="tool = 'select'">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M5 3l14 8-6 2-3 6z" /></svg><span>選択</span>
           </button>
@@ -962,6 +969,45 @@ onBeforeUnmount(() => {
           </button>
         </div>
 
+        <div class="tg g-media">
+          <button class="tb" :disabled="busy || (!hasProblem && !canAddProblem)" :title="hasProblem ? '問題の写真を差し替える' : '問題の写真を登録する'" @click="emit('requestProblem')">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h3l2-3h6l2 3h3v11H4z" /><circle cx="12" cy="13" r="3.2" /></svg><span>{{ hasProblem ? '写真' : '問題' }}</span>
+          </button>
+          <button class="tb" :disabled="busy || !hasProblem" title="説明用の画像を追加" @click="emit('requestExtra')">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2" /><path d="M3 16l5-5 4 4 3-3 6 6" /><circle cx="16" cy="9" r="1.5" /></svg><span>画像</span>
+          </button>
+          <button class="tb" :disabled="busy || !hasProblem" :title="hasAnswer ? '解答の画像を差し替える（問題解答モードで「解答を表示」に使います）' : '解答の画像を登録する（問題解答モードで「解答を表示」に使います）'" @click="emit('requestAnswer')">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2" /><path d="M8 12l3 3 5-6" /></svg><span>解答</span>
+          </button>
+          <button class="tb" :disabled="busy || (!hasProblem && !canAddProblem)" title="コピーした画像を貼り付ける（最初は対象の問題の写真、以降は説明用の画像）" @click="emit('requestPaste')">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="2.5" width="8" height="3.5" rx="1" /><path d="M16 4.5h2.5a1.5 1.5 0 0 1 1.5 1.5v14a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 20V6a1.5 1.5 0 0 1 1.5-1.5H8" /><path d="M9 12h6M9 16h4" /></svg><span>貼り付け</span>
+          </button>
+          <button class="tb" title="見えている範囲の真ん中に文字の枠を作る" @click="addTextBox">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h10M9 6v12M6 18h6" /><path d="M18 10v8M14 14h8" /></svg><span>文字枠</span>
+          </button>
+          <button v-if="selected?.type === 'image' && selected.imageId" class="tb" title="画像をトリミング（元の画像は残り、何度でも変えられます）" @click="cropping = selected">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2v14a2 2 0 0 0 2 2h14" /><path d="M18 22V8a2 2 0 0 0-2-2H2" /></svg><span>トリミング</span>
+          </button>
+          <button v-if="canMakeProblem" class="tb accent" :disabled="busy" title="選択中の画像を対象の問題の写真にする（今の問題の写真は説明用になります）" @click="emit('makeProblem', selected!.imageId!)">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.4 6.8 19.1l1-5.8L3.5 9.2l5.9-.9z" /></svg><span>問題に</span>
+          </button>
+          <button v-if="canMakeAnswer" class="tb accent" :disabled="busy" title="選択中の画像を解答の画像にする（問題解答モードで「解答を表示」に使います。今の解答の画像は説明用になります）" @click="emit('makeAnswer', selected!.imageId!)">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2" /><path d="M8 12l3 3 5-6" /></svg><span>解答に</span>
+          </button>
+          <button class="tb danger" :disabled="!canDelete" :title="selected?.type === 'text' ? '文字の枠を削除' : '画像を削除'" @click="deleteSelected">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6" /></svg><span>削除</span>
+          </button>
+        </div>
+
+        <div class="tg g-zoom" title="ホイールで拡縮（約 5% ずつ）、ホイールボタンのドラッグで移動">
+          <button class="tb" aria-label="拡大" @click="zoomStep(1)"><span class="big">＋</span></button>
+          <span class="zl dm">{{ zoomLabel }}</span>
+          <button class="tb" aria-label="縮小" @click="zoomStep(-1)"><span class="big">−</span></button>
+          <button class="tb txt" @click="fitAll"><span>全体</span></button>
+          <button class="tb txt" @click="fitWidth"><span>幅</span></button>
+        </div>
+        </div>
+        <div v-if="hasSub" class="trow tsub">
         <!-- 道具ごとの設定 -->
         <div v-if="tool === 'pen'" class="tg sub">
           <button v-for="k in STROKE_KINDS" :key="k.kind" class="tb" :class="{ on: penKind === k.kind }" :title="k.label" @click="penKind = k.kind">
@@ -1021,42 +1067,6 @@ onBeforeUnmount(() => {
           </div>
         </div>
 
-        <div class="tg">
-          <button class="tb" :disabled="busy || (!hasProblem && !canAddProblem)" :title="hasProblem ? '問題の写真を差し替える' : '問題の写真を登録する'" @click="emit('requestProblem')">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h3l2-3h6l2 3h3v11H4z" /><circle cx="12" cy="13" r="3.2" /></svg><span>{{ hasProblem ? '写真' : '問題' }}</span>
-          </button>
-          <button class="tb" :disabled="busy || !hasProblem" title="説明用の画像を追加" @click="emit('requestExtra')">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2" /><path d="M3 16l5-5 4 4 3-3 6 6" /><circle cx="16" cy="9" r="1.5" /></svg><span>画像</span>
-          </button>
-          <button class="tb" :disabled="busy || !hasProblem" :title="hasAnswer ? '解答の画像を差し替える（問題解答モードで「解答を表示」に使います）' : '解答の画像を登録する（問題解答モードで「解答を表示」に使います）'" @click="emit('requestAnswer')">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2" /><path d="M8 12l3 3 5-6" /></svg><span>解答</span>
-          </button>
-          <button class="tb" :disabled="busy || (!hasProblem && !canAddProblem)" title="コピーした画像を貼り付ける（最初は対象の問題の写真、以降は説明用の画像）" @click="emit('requestPaste')">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="2.5" width="8" height="3.5" rx="1" /><path d="M16 4.5h2.5a1.5 1.5 0 0 1 1.5 1.5v14a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 20V6a1.5 1.5 0 0 1 1.5-1.5H8" /><path d="M9 12h6M9 16h4" /></svg><span>貼り付け</span>
-          </button>
-          <button class="tb" title="見えている範囲の真ん中に文字の枠を作る" @click="addTextBox">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h10M9 6v12M6 18h6" /><path d="M18 10v8M14 14h8" /></svg><span>文字枠</span>
-          </button>
-          <button v-if="selected?.type === 'image' && selected.imageId" class="tb" title="画像をトリミング（元の画像は残り、何度でも変えられます）" @click="cropping = selected">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2v14a2 2 0 0 0 2 2h14" /><path d="M18 22V8a2 2 0 0 0-2-2H2" /></svg><span>トリミング</span>
-          </button>
-          <button v-if="canMakeProblem" class="tb accent" :disabled="busy" title="選択中の画像を対象の問題の写真にする（今の問題の写真は説明用になります）" @click="emit('makeProblem', selected!.imageId!)">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.4 6.8 19.1l1-5.8L3.5 9.2l5.9-.9z" /></svg><span>問題に</span>
-          </button>
-          <button v-if="canMakeAnswer" class="tb accent" :disabled="busy" title="選択中の画像を解答の画像にする（問題解答モードで「解答を表示」に使います。今の解答の画像は説明用になります）" @click="emit('makeAnswer', selected!.imageId!)">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2" /><path d="M8 12l3 3 5-6" /></svg><span>解答に</span>
-          </button>
-          <button class="tb danger" :disabled="!canDelete" :title="selected?.type === 'text' ? '文字の枠を削除' : '画像を削除'" @click="deleteSelected">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6" /></svg><span>削除</span>
-          </button>
-        </div>
-
-        <div class="tg" title="ホイールで拡縮（約 5% ずつ）、ホイールボタンのドラッグで移動">
-          <button class="tb" aria-label="拡大" @click="zoomStep(1)"><span class="big">＋</span></button>
-          <span class="zl dm">{{ zoomLabel }}</span>
-          <button class="tb" aria-label="縮小" @click="zoomStep(-1)"><span class="big">−</span></button>
-          <button class="tb txt" @click="fitAll"><span>全体</span></button>
-          <button class="tb txt" @click="fitWidth"><span>幅</span></button>
         </div>
       </div>
     </Teleport>
@@ -1257,8 +1267,60 @@ onBeforeUnmount(() => {
   scrollbar-width: none;
   touch-action: pan-x;
 }
-.tools::-webkit-scrollbar {
+.tools::-webkit-scrollbar,
+.trow::-webkit-scrollbar {
   display: none;
+}
+/* PC・iPad: 1 列に並べる（行の入れ物は無いものとして扱い、並び順は order） */
+.trow {
+  display: contents;
+}
+.g-undo {
+  order: 1;
+}
+.g-tools {
+  order: 2;
+}
+.tsub > .tg {
+  order: 3;
+}
+.g-media {
+  order: 4;
+}
+.g-zoom {
+  order: 5;
+}
+/* 横にまだ続くときは右端に影を出す（スクロールし切ると背景色で隠れる） */
+.tools,
+.trow {
+  background:
+    linear-gradient(to left, var(--bg, #f5f6f8) 40%, rgba(245, 246, 248, 0)) right center / 36px 100% no-repeat local,
+    linear-gradient(to left, rgba(15, 20, 30, 0.16), rgba(15, 20, 30, 0)) right center / 16px 100% no-repeat scroll;
+}
+/* スマホ: 1 行目は道具（選択・ペン・消す・文字…）、2 行目は道具ごとの設定。どちらも行ごとに横スクロール */
+@media (max-width: 640px) {
+  .tools {
+    flex-direction: column;
+    align-items: stretch;
+    height: auto;
+    gap: 4px;
+    overflow: visible;
+    background: none;
+  }
+  .trow {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    height: 46px;
+    overflow-x: auto;
+    overflow-y: hidden;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+    touch-action: pan-x;
+  }
+  .tsub > .tg.sub {
+    margin-right: 6px;
+  }
 }
 .tg {
   display: flex;
