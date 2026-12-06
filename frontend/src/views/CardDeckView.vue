@@ -62,6 +62,7 @@ async function load(force = false) {
       cache.set(props.deckKey, all.value)
     }
     loadChapterSel()
+    loadPmFields()
   } catch {
     ui.notify('カードの取得に失敗しました')
   } finally {
@@ -197,7 +198,7 @@ function modeOf(c: CardItem): CardMode {
 const MODE_LABEL: Record<CardMode, string> = { translate: '和訳', fill: '空所補充', ja2en: '意味→表現', en2ja: '表現→意味', image: '問題', exam: '過去問', exam_pm: '午後' }
 
 const PM_HELP =
-  '試験回・分野・分類（情報セキュリティ など）・出題対象で絞り込み、「開始」で全画面で 1 問ずつ解きます（1 問 = 1 枚）。\n広い画面では左に問題文、右に設問を並べます。設問ごとに自分の答えを書けます（保存しません）。解答群のある設問は記号をタップして選びます。\n「答え合わせ」で設問ごとに解答例・解説・採点講評を表示します。設問ごとに ○／× を付けて「判定を記録」。○ が 6 割以上なら正解として記録します（記号を選んだ設問は自動で付きます）。\n解答後に要点・図解・問題の概要を表示します。回答は忘却曲線に沿って次の復習日が決まり、期限が来ると「今日の復習」に数えられます。'
+  'はじめに「回答する分野」（情報セキュリティ など）を選びます（必須）。試験回・出題対象でも絞り込み、「開始」で全画面で 1 問ずつ解きます（1 問 = 1 枚）。\n広い画面では左に問題文、右に設問を並べます。設問ごとに自分の答えを書けます（保存しません）。解答群のある設問は記号をタップして選びます。\n「答え合わせ」で設問ごとに解答例・解説・採点講評を表示します。設問ごとに ○／× を付けて「判定を記録」。○ が 6 割以上なら正解として記録します（記号を選んだ設問は自動で付きます）。\n解答後に要点・図解・問題の概要を表示します。回答は忘却曲線に沿って次の復習日が決まり、期限が来ると「今日の復習」に数えられます。'
 const KYOTEST_HELP =
   '回・出題対象で絞り込み、「開始」で全画面で 1 問ずつ解きます。①〜のボタンで回答します（選択肢の文をタップすると消去法の取り消し線）。\n問題は「原本」（問題冊子の切り抜き）で表示します。「文字」に切り替えると文字起こしで表示します（選んだ表示は端末に記憶）。大問のリード文は問題の上の「リード文」で開閉します（問1 は開いた状態）。\n解答後に正解と解説を表示します。結果には配点の合計（得点）も出ます。正解でも自信がなければ「あいまい」を付けられます（チェックシートでは青の日付）。\n回答は忘却曲線に沿って次の復習日が決まり、期限が来ると「今日の復習」に数えられます。'
 
@@ -233,7 +234,55 @@ const categories = computed(() => {
   return Array.from(m.values()).sort((a, b) => (order[a.field] ?? 9) - (order[b.field] ?? 9) || b.n - a.n)
 })
 const category = ref('')
+
+// ---- AP 午後: 回答する分野（開始前に選択必須。ユーザー指示 2026-12-06。端末に記憶） ----
+/** 分野（問題番号の順: 情報セキュリティ＝問1 → … → システム監査＝問11）と問題数 */
+const pmFieldList = computed(() => {
+  const m = new Map<string, { name: string; q: number; n: number; correct: number }>()
+  for (const c of all.value) {
+    if (c.kind !== 'exam_pm' || !c.section) continue
+    const x = m.get(c.section) ?? { name: c.section, q: c.extra?.q ?? 99, n: 0, correct: 0 }
+    x.q = Math.min(x.q, c.extra?.q ?? 99)
+    x.n++
+    if (c.stat?.last === true) x.correct++
+    m.set(c.section, x)
+  }
+  return Array.from(m.values()).sort((a, b) => a.q - b.q)
+})
+const PM_FIELD_KEY = () => `sm_pm_fields_${props.deckKey}`
+const pmFields = ref<string[]>([])
+function loadPmFields() {
+  let saved: unknown = null
+  try {
+    saved = JSON.parse(localStorage.getItem(PM_FIELD_KEY()) ?? 'null')
+  } catch {
+    saved = null
+  }
+  const names = new Set(pmFieldList.value.map((f) => f.name))
+  pmFields.value = Array.isArray(saved) ? saved.filter((x): x is string => typeof x === 'string' && names.has(x)) : []
+}
+watch(pmFields, (v) => {
+  if (!isPmDeck.value) return
+  try {
+    localStorage.setItem(PM_FIELD_KEY(), JSON.stringify(v))
+  } catch {
+    // ignore
+  }
+})
+function togglePmField(name: string) {
+  pmFields.value = pmFields.value.includes(name) ? pmFields.value.filter((x) => x !== name) : [...pmFields.value, name]
+}
+function allPmFields() {
+  pmFields.value = pmFieldList.value.map((f) => f.name)
+}
+function clearPmFields() {
+  pmFields.value = []
+}
+/** 午後の束で回答する分野が未選択（開始できない） */
+const pmNeedsField = computed(() => isPmDeck.value && !pmFields.value.length)
+
 function matchField(c: CardItem): boolean {
+  if (isPmDeck.value) return pmFields.value.includes(c.section ?? '')
   if (!hasFields.value) return true
   if (fieldSel.value.length && !fieldSel.value.includes(c.extra?.field ?? '')) return false
   return !category.value || c.section === category.value
@@ -297,7 +346,10 @@ async function openSheet() {
   try {
     const data = await cardsApi.checksheet(deck.value.id)
     const d = new Date()
-    const targets = rangeActive.value || selectedChapCount.value < chapters.value.length || kindSel.value.length || fieldSel.value.length || category.value ? new Set(all.value.filter((c) => (rangeActive.value ? c.no >= Number(range.from) && c.no <= Number(range.to) : chapSel.value[c.chapterNo]) && (!kindSel.value.length || kindSel.value.includes(c.kind)) && matchField(c)).map((c) => c.id)) : null
+    // 午後で回答する分野が未選択のときは分野で絞らない（全分野のシート）
+    const fieldOk = (c: CardItem) => pmNeedsField.value || matchField(c)
+    const pmPartial = isPmDeck.value && !!pmFields.value.length && pmFields.value.length < pmFieldList.value.length
+    const targets = rangeActive.value || selectedChapCount.value < chapters.value.length || kindSel.value.length || fieldSel.value.length || category.value || pmPartial ? new Set(all.value.filter((c) => (rangeActive.value ? c.no >= Number(range.from) && c.no <= Number(range.to) : chapSel.value[c.chapterNo]) && (!kindSel.value.length || kindSel.value.includes(c.kind)) && fieldOk(c)).map((c) => c.id)) : null
     // 個別学習データで章・週単位に登録した学習記録は章の見出しに付ける（カード単位の記録は marks に合わせてある）
     const spec = attachRecordMarks(buildCardSheetSpec(deck.value, all.value, targets, data.marks, auth.user?.name ?? '', `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()}`), data)
     const ok = openCheckSheet(spec)
@@ -367,6 +419,10 @@ async function runQuiz(list: CardItem[], review = false) {
   }
 }
 function start() {
+  if (pmNeedsField.value) {
+    ui.notify('回答する分野を選んでください')
+    return
+  }
   const base = ordered.value || target.value === 'due' ? pool.value : shuffle(pool.value)
   const size = wantCount.value || base.length
   const list = base.slice(0, size)
@@ -388,7 +444,18 @@ function startReview() {
   runQuiz(list, true)
 }
 function startFrom(c: CardItem) {
-  const base = listPool.value
+  // 午後は回答する分野を選んでから。一覧から始めても選んだ分野の問題だけを続けて出す
+  if (isPmDeck.value) {
+    if (pmNeedsField.value) {
+      ui.notify('先に出題設定で回答する分野を選んでください')
+      return
+    }
+    if (!matchField(c)) {
+      ui.notify(`「${c.section ?? ''}」は回答する分野に入っていません`)
+      return
+    }
+  }
+  const base = isPmDeck.value ? listPool.value.filter(matchField) : listPool.value
   const idx = base.findIndex((x) => x.id === c.id)
   if (idx < 0) return
   const size = wantCount.value || base.length - idx
@@ -665,6 +732,26 @@ watch([listQ, listChapter, listStatus], () => (listLimit.value = 60))
             <HelpTip :text="isPmDeck ? PM_HELP : isKyotest ? KYOTEST_HELP : isCert ? '試験回・分野・分類・出題対象で絞り込み、「開始」で全画面で 1 問ずつ解きます。ア〜エのボタンで回答します（選択肢の文をタップすると消去法の取り消し線）。\n問題は「原本」（問題冊子の切り抜き）で表示します。「文字」（文字起こし）に切り替えると拡大しなくても読みやすく、図表のある問題は文字の下に原本の図も出ます（選んだ表示は端末に記憶）。\n解答後に正解・要点・解説・図解を表示します。正解でも自信がなければ「あいまい」を付けられます（チェックシートでは青の日付）。\n回答は忘却曲線に沿って次の復習日が決まり、期限が来ると「今日の復習」に数えられます。' : isMath ? '章・出題対象で絞り込み、「開始」で全画面で 1 問ずつ解きます。例題の画像を見て解き、小問ごとに答えを 4 つから選んで「解答」。解答後は「詳細を表示」で解説の画像を見られます。\n答えを読み取れなかった例題は「答えを見る」で解説を表示して ○／× を自分で付けます。読み取った答えが違うときは「正解にする／不正解にする」で直せます。\n正解でも自信がなければ「あいまい」を付けられます（チェックシートでは青の日付）。\n回答は忘却曲線に沿って次の復習日が決まり、期限が来ると「今日の復習」に数えられます。' : '週・種類・形式・出題対象で絞り込み、「開始」で全画面で 1 枚ずつ解答します。すべて 4 択です。\n例文は「和訳」（正しい和訳を選ぶ）か「空所補充」（太字の語に入る語句を選ぶ）、囲みの表現は「意味→表現」か「表現→意味」で、囲み 1 つを 1 枚として行ごとに選びます（全部正解で正解）。\n正解でも自信がなければ「あいまい」を付けられます（チェックシートでは青の日付）。\n回答は忘却曲線に沿って次の復習日が決まり、期限が来ると「今日の復習」に数えられます。'" />
           </div>
 
+          <!-- AP 午後: 回答する分野（必須） -->
+          <div v-if="isPmDeck" class="pmf" :class="{ need: pmNeedsField }">
+            <div class="row-between" style="margin-bottom: 6px">
+              <div class="lab" style="margin: 0; display: flex; align-items: center; gap: 6px">
+                回答する分野<span class="req">必須</span><span style="color: var(--faint); font-weight: 400">（{{ pmFields.length }}/{{ pmFieldList.length }}）</span>
+                <HelpTip text="解く分野を先に選んでください（選ぶまで開始できません。選んだ分野は端末に記憶）。&#10;本試験は 問1 情報セキュリティが必須、問2〜問11 から 4 問を選んで解答します。" />
+              </div>
+              <span style="display: flex; gap: 12px">
+                <button class="link-btn" @click="allPmFields">全選択</button>
+                <button class="link-btn" style="color: #9aa1ab" @click="clearPmFields">解除</button>
+              </span>
+            </div>
+            <div class="chips">
+              <button v-for="f in pmFieldList" :key="f.name" class="chip" :class="{ on: pmFields.includes(f.name) }" @click="togglePmField(f.name)">
+                <span class="chip-q">問{{ f.q }}</span>{{ f.name }}<span class="chip-n">{{ f.correct }}/{{ f.n }}</span>
+              </button>
+            </div>
+            <div v-if="pmNeedsField" class="pmf-hint">回答する分野を 1 つ以上選んでください</div>
+          </div>
+
           <div class="row-between" style="margin-bottom: 6px">
             <div class="lab" style="margin: 0">{{ chapLabel }} <span style="color: var(--faint); font-weight: 400">（{{ selectedChapCount }}/{{ chapters.length }}）</span></div>
             <span style="display: flex; gap: 12px">
@@ -697,7 +784,7 @@ watch([listQ, listChapter, listStatus], () => (listLimit.value = 60))
             </div>
           </template>
 
-          <template v-if="hasFields">
+          <template v-if="hasFields && !isPmDeck">
             <div class="lab" style="margin-top: 12px">分野</div>
             <div class="chips">
               <button v-for="f in FIELDS.filter((x) => fieldCounts[x.key])" :key="f.key" class="chip" :class="{ on: fieldSel.includes(f.key) }" @click="toggleField(f.key)">
@@ -756,7 +843,8 @@ watch([listQ, listChapter, listStatus], () => (listLimit.value = 60))
             </div>
           </div>
 
-          <button class="start-btn" :disabled="loading || !pool.length" @click="start">開始（{{ startCount }}{{ unit }}<span v-if="wantCount && wantCount < pool.length" style="font-weight: 500; opacity: 0.8"> / 対象 {{ pool.length }}</span>）</button>
+          <button v-if="pmNeedsField" class="start-btn" disabled>回答する分野を選んでください</button>
+          <button v-else class="start-btn" :disabled="loading || !pool.length" @click="start">開始（{{ startCount }}{{ unit }}<span v-if="wantCount && wantCount < pool.length" style="font-weight: 500; opacity: 0.8"> / 対象 {{ pool.length }}</span>）</button>
 
           <SessionHistory ref="history" v-if="deck" kind="card" :ref-id="deck.id" :mode-label="(m) => (m === 'review' ? '復習' : m === 'mixed' ? '混合' : MODE_LABEL[m as CardMode] ?? m ?? '')" style="margin-top: 16px" />
         </div>
@@ -1095,6 +1183,35 @@ button.vstat.due:disabled .due-go {
 .chip-n {
   font-size: 10.5px;
   opacity: 0.7;
+}
+/* AP 午後: 回答する分野（必須） */
+.pmf {
+  margin-bottom: 16px;
+  padding: 12px;
+  border: 1.5px solid #e3e6ea;
+  border-radius: 12px;
+}
+.pmf.need {
+  border-color: #f0b8be;
+  background: #fffafa;
+}
+.req {
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: #fdeef0;
+  color: #c0444f;
+  font-size: 10.5px;
+  font-weight: 700;
+}
+.chip-q {
+  font-size: 10.5px;
+  opacity: 0.65;
+}
+.pmf-hint {
+  margin-top: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #c0444f;
 }
 .seg3 {
   display: flex;
