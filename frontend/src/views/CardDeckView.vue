@@ -9,12 +9,15 @@
  * 資格学習の過去問（kind=exam）は試験回（章）に加えて分野（テクノロジ／マネジメント／ストラテジ）・分類で絞り込める。
  * AP 午後（kind=exam_pm）は 1 問 = 1 枚を CardPmQuestion で出す（答え合わせ → 設問ごとに ○／× → 判定を記録）。
  * 共テ対策の模試（subject=kyotest・kind=exam）は回（章）ごと。結果に配点の合計（得点）を出す。
+ *   出題は英語学習と同じ作り（KyotestQuestionCard: 選択肢は下部固定で番号タップで解答。解説は下部の「解説」で KyotestExplain。計算メモなし）。
  */
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import CardPmQuestion from '@/components/CardPmQuestion.vue'
 import CardQuestion, { type CardAnswerResult } from '@/components/CardQuestion.vue'
 import HelpTip from '@/components/HelpTip.vue'
+import KyotestExplain from '@/components/KyotestExplain.vue'
+import KyotestQuestionCard from '@/components/KyotestQuestionCard.vue'
 import QuizFullscreen from '@/components/QuizFullscreen.vue'
 import SessionHistory from '@/components/SessionHistory.vue'
 import { cardsApi } from '@/api/cards'
@@ -200,7 +203,7 @@ const MODE_LABEL: Record<CardMode, string> = { translate: '和訳', fill: '空�
 const PM_HELP =
   'はじめに「回答する分野」（情報セキュリティ など）を選びます（必須）。試験回・出題対象でも絞り込み、「開始」で全画面で 1 問ずつ解きます（1 問 = 1 枚）。\n広い画面では左に問題文、右に設問を並べます。設問ごとに自分の答えを書けます（保存しません）。解答群のある設問は記号をタップして選びます。\n「答え合わせ」で設問ごとに解答例・解説・採点講評を表示します。設問ごとに ○／× を付けて「判定を記録」。○ が 6 割以上なら正解として記録します（記号を選んだ設問は自動で付きます）。\n解答後に要点・図解・問題の概要を表示します。回答は忘却曲線に沿って次の復習日が決まり、期限が来ると「今日の復習」に数えられます。'
 const KYOTEST_HELP =
-  '回・出題対象で絞り込み、「開始」で全画面で 1 問ずつ解きます。①〜のボタンで回答します（選択肢の文をタップすると消去法の取り消し線）。\n問題は「原本」（問題冊子の切り抜き）で表示します。「文字」に切り替えると文字起こしで表示します（選んだ表示は端末に記憶）。大問のリード文は問題の上の「リード文」で開閉します（問1 は開いた状態）。\n解答後に正解と解説を表示します。結果には配点の合計（得点）も出ます。正解でも自信がなければ「あいまい」を付けられます（チェックシートでは青の日付）。\n回答は忘却曲線に沿って次の復習日が決まり、期限が来ると「今日の復習」に数えられます。'
+  '回・出題対象で絞り込み、「開始」で全画面で 1 問ずつ解きます。①〜のボタン（画面の下）をタップするとそのまま解答します（選択肢の文をタップすると消去法の取り消し線。PC は 1〜9 キー）。\n問題は「原本」（問題冊子の切り抜き）で表示します。「文字」に切り替えると文字起こしで表示します（選んだ表示は端末に記憶）。原本の画像はタップで拡大表示し、ピンチで拡大縮小・ドラッグで移動できます。大問のリード文は問題の上で開閉します（問1 は開いた状態）。\n解答後は下の「解説」で正解と解説（原本／文字）を表示します。結果には配点の合計（得点）も出ます。正解でも自信がなければ「あいまい」を付けられます（チェックシートでは青の日付）。\n回答は忘却曲線に沿って次の復習日が決まり、期限が来ると「今日の復習」に数えられます。'
 
 // ---- 過去問の分野・分類（資格学習） ----
 const FIELDS: { key: 'T' | 'M' | 'S'; label: string }[] = [
@@ -387,6 +390,8 @@ const session = ref<{ pool: CardItem[]; offset: number; size: number } | null>(n
 const cardRef = ref<{ submit: () => void; giveUp: () => void } | null>(null)
 const canSubmit = ref(false)
 const peeked = ref(false)
+/** 共テ対策: 解説モーダル（解答後に下部の「解説」で開く） */
+const explainOpen = ref(false)
 const timer = new QuestionTimer()
 const sessionId = ref<number | null>(null)
 const history = ref<InstanceType<typeof SessionHistory> | null>(null)
@@ -404,6 +409,7 @@ async function runQuiz(list: CardItem[], review = false) {
   quiz.review = review
   canSubmit.value = false
   peeked.value = false
+  explainOpen.value = false
   phase.value = 'quiz'
   timer.start()
   // 出題の記録（セッション）を開始。失敗しても出題は続ける
@@ -481,12 +487,16 @@ const isLast = computed(() => quiz.index + 1 >= quiz.list.length)
 const needsSubmit = computed(() => !!current.value && buildSubQuestions(current.value, currentMode.value, all.value) !== null)
 /** AP 午後: 答え合わせ → 設問ごとに ○／× → 判定を記録（canSubmit = 全設問に付けた） */
 const isPmCur = computed(() => current.value?.kind === 'exam_pm')
+/** 共テ対策: 英語学習と同じ作り（番号タップで解答。主ボタンは解答後の「次の問題へ」だけ） */
+const isKtCur = computed(() => isKyotest.value && current.value?.kind === 'exam')
 const primaryLabel = computed(() =>
   currentResult.value
     ? isLast.value
       ? '結果を見る'
       : '次の問題へ'
-    : isPmCur.value
+    : isKtCur.value
+      ? '次の問題へ'
+      : isPmCur.value
       ? !peeked.value
         ? '答え合わせ'
         : canSubmit.value
@@ -498,7 +508,7 @@ const primaryLabel = computed(() =>
           ? '○／× を選んでください'
           : '答えを見る',
 )
-const primaryDisabled = computed(() => (currentResult.value ? false : isPmCur.value ? peeked.value && !canSubmit.value : needsSubmit.value ? !canSubmit.value : peeked.value))
+const primaryDisabled = computed(() => (currentResult.value ? false : isKtCur.value ? true : isPmCur.value ? peeked.value && !canSubmit.value : needsSubmit.value ? !canSubmit.value : peeked.value))
 function primary() {
   if (currentResult.value) next()
   else cardRef.value?.submit()
@@ -593,6 +603,7 @@ function next() {
   }
   canSubmit.value = false
   peeked.value = false
+  explainOpen.value = false
   quiz.index++
   timer.start()
   scrollQuizTop()
@@ -601,6 +612,7 @@ function prev() {
   if (quiz.index === 0) return
   canSubmit.value = false
   peeked.value = false
+  explainOpen.value = false
   quiz.index--
   scrollQuizTop()
 }
@@ -616,14 +628,14 @@ function exitQuiz() {
   load(true).catch(() => {})
 }
 function onKey(e: KeyboardEvent) {
-  if (phase.value !== 'quiz') return
+  if (phase.value !== 'quiz' || explainOpen.value) return
   const t = e.target as HTMLElement | null
   if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA')) return
   if (e.key === 'ArrowLeft') prev()
   else if (currentResult.value && (e.key === 'Enter' || e.key === 'ArrowRight')) {
     e.preventDefault()
     next()
-  } else if (!currentResult.value && (e.key === ' ' || e.key === 'Enter') && (isPmCur.value ? !peeked.value || canSubmit.value : !needsSubmit.value || canSubmit.value)) {
+  } else if (!currentResult.value && !isKtCur.value && (e.key === ' ' || e.key === 'Enter') && (isPmCur.value ? !peeked.value || canSubmit.value : !needsSubmit.value || canSubmit.value)) {
     e.preventDefault()
     cardRef.value?.submit()
   }
@@ -729,7 +741,7 @@ watch([listQ, listChapter, listStatus], () => (listLimit.value = 60))
         <div class="card" style="padding: 20px">
           <div style="display: flex; align-items: center; gap: 8px; margin-bottom: 14px">
             <div style="font-size: 15px; font-weight: 700">出題設定</div>
-            <HelpTip :text="isPmDeck ? PM_HELP : isKyotest ? KYOTEST_HELP : isCert ? '試験回・分野・分類・出題対象で絞り込み、「開始」で全画面で 1 問ずつ解きます。ア〜エのボタンで回答します（選択肢の文をタップすると消去法の取り消し線）。\n問題は「原本」（問題冊子の切り抜き）で表示します。「文字」（文字起こし）に切り替えると拡大しなくても読みやすく、図表のある問題は文字の下に原本の図も出ます（選んだ表示は端末に記憶）。\n解答後に正解・要点・解説・図解を表示します。正解でも自信がなければ「あいまい」を付けられます（チェックシートでは青の日付）。\n回答は忘却曲線に沿って次の復習日が決まり、期限が来ると「今日の復習」に数えられます。' : isMath ? '章・出題対象で絞り込み、「開始」で全画面で 1 問ずつ解きます。例題の画像を見て解き、小問ごとに答えを 4 つから選んで「解答」。解答後は「詳細を表示」で解説の画像を見られます。\n答えを読み取れなかった例題は「答えを見る」で解説を表示して ○／× を自分で付けます。読み取った答えが違うときは「正解にする／不正解にする」で直せます。\n正解でも自信がなければ「あいまい」を付けられます（チェックシートでは青の日付）。\n回答は忘却曲線に沿って次の復習日が決まり、期限が来ると「今日の復習」に数えられます。' : '週・種類・形式・出題対象で絞り込み、「開始」で全画面で 1 枚ずつ解答します。すべて 4 択です。\n例文は「和訳」（正しい和訳を選ぶ）か「空所補充」（太字の語に入る語句を選ぶ）、囲みの表現は「意味→表現」か「表現→意味」で、囲み 1 つを 1 枚として行ごとに選びます（全部正解で正解）。\n正解でも自信がなければ「あいまい」を付けられます（チェックシートでは青の日付）。\n回答は忘却曲線に沿って次の復習日が決まり、期限が来ると「今日の復習」に数えられます。'" />
+            <HelpTip :text="isPmDeck ? PM_HELP : isKyotest ? KYOTEST_HELP : isCert ? '試験回・分野・分類・出題対象で絞り込み、「開始」で全画面で 1 問ずつ解きます。ア〜エのボタンで回答します（選択肢の文をタップすると消去法の取り消し線）。\n問題は「原本」（問題冊子の切り抜き）で表示します。「文字」（文字起こし）に切り替えると拡大しなくても読みやすく、図表のある問題は文字の下に原本の図も出ます（選んだ表示は端末に記憶）。原本・解説の画像はタップで拡大表示し、ピンチで拡大縮小・ドラッグで移動できます。\n解答後に正解・要点・解説・図解を表示します。正解でも自信がなければ「あいまい」を付けられます（チェックシートでは青の日付）。\n回答は忘却曲線に沿って次の復習日が決まり、期限が来ると「今日の復習」に数えられます。' : isMath ? '章・出題対象で絞り込み、「開始」で全画面で 1 問ずつ解きます。例題の画像を見て解き、小問ごとに答えを 4 つから選んで「解答」。解答後は「詳細を表示」で解説の画像を見られます。\n答えを読み取れなかった例題は「答えを見る」で解説を表示して ○／× を自分で付けます。読み取った答えが違うときは「正解にする／不正解にする」で直せます。\n正解でも自信がなければ「あいまい」を付けられます（チェックシートでは青の日付）。\n回答は忘却曲線に沿って次の復習日が決まり、期限が来ると「今日の復習」に数えられます。' : '週・種類・形式・出題対象で絞り込み、「開始」で全画面で 1 枚ずつ解答します。すべて 4 択です。\n例文は「和訳」（正しい和訳を選ぶ）か「空所補充」（太字の語に入る語句を選ぶ）、囲みの表現は「意味→表現」か「表現→意味」で、囲み 1 つを 1 枚として行ごとに選びます（全部正解で正解）。\n正解でも自信がなければ「あいまい」を付けられます（チェックシートでは青の日付）。\n回答は忘却曲線に沿って次の復習日が決まり、期限が来ると「今日の復習」に数えられます。'" />
           </div>
 
           <!-- AP 午後: 回答する分野（必須） -->
@@ -937,9 +949,10 @@ watch([listQ, listChapter, listStatus], () => (listLimit.value = 60))
 
     <!-- ============ QUIZ（全画面） ============ -->
     <Transition name="ui-modal">
-      <QuizFullscreen v-if="phase === 'quiz' && current" :progress="progress" :counter="`${quiz.index + 1}/${quiz.list.length}`" :fixed="!needsSubmit && !isPmCur" :wide="isMath || isCert || isKyotest" :xwide="isPmCur" @close="exitQuiz">
+      <QuizFullscreen v-if="phase === 'quiz' && current" :progress="progress" :counter="`${quiz.index + 1}/${quiz.list.length}`" :fixed="(!needsSubmit && !isPmCur) || isKtCur" :wide="isMath || (isCert && !isKtCur)" :xwide="isPmCur" @close="exitQuiz">
+        <KyotestQuestionCard v-if="isKtCur" ref="cardRef" :key="current.id + ':kt'" :item="current" :result="currentResult" @answer="onAnswer" @unsure="onUnsure" />
         <CardPmQuestion
-          v-if="isPmCur"
+          v-else-if="isPmCur"
           ref="cardRef"
           :key="current.id + ':pm'"
           :item="current"
@@ -977,8 +990,14 @@ watch([listQ, listChapter, listStatus], () => (listLimit.value = 60))
         </div>
         <template #footer>
           <button class="qf-ghost" :disabled="quiz.index === 0" @click="prev">前へ</button>
-          <button v-if="!currentResult" class="qf-ghost" @click="giveUp">わからない</button>
+          <button v-if="isKtCur && currentResult" class="qf-ghost" @click="explainOpen = true">解説</button>
+          <button v-else-if="!currentResult" class="qf-ghost" @click="giveUp">わからない</button>
           <button class="qf-main" :disabled="primaryDisabled" @click="primary">{{ primaryLabel }}</button>
+        </template>
+        <template #modals>
+          <Transition name="ui-modal">
+            <KyotestExplain v-if="explainOpen && isKtCur" :item="current" :result="currentResult" @close="explainOpen = false" @unsure="onUnsure" />
+          </Transition>
         </template>
       </QuizFullscreen>
     </Transition>

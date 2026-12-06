@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import AppDialogHost from '@/components/AppDialogHost.vue'
 import DocViewerHost from '@/components/DocViewerHost.vue'
+import ImageViewerHost from '@/components/ImageViewerHost.vue'
 import { useUiStore } from '@/stores/ui'
 const ui = useUiStore()
 </script>
@@ -19,6 +20,8 @@ const ui = useUiStore()
     </v-snackbar>
     <!-- アプリ内の書類ビューア（ホーム画面から起動したときの PDF・印刷用一覧の表示） -->
     <DocViewerHost />
+    <!-- 画像の拡大表示（学習カードの原本・解説の画像。ピンチ・ドラッグ） -->
+    <ImageViewerHost />
     <!-- 確認・お知らせダイアログ（confirm() / alert() の代わり） -->
     <AppDialogHost />
   </v-app>

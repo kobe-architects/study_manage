@@ -297,7 +297,7 @@ const bodyOpen = ref(true)
         <!-- ============ 解答後: 要点・図解・出題趣旨 ============ -->
         <div v-if="peeked" class="pm-after card">
           <div v-if="it.extra?.point" class="pm-point"><span class="pm-anslab orange">要点</span>{{ it.extra.point }}</div>
-          <AuthImage v-for="(f, fi) in figs" :key="f" :src="cardsApi.imageUrl(it.id, `fig${fi + 1}`, it.iv)" class="pm-img" :alt="`図解 ${fi + 1}`" />
+          <AuthImage zoom v-for="(f, fi) in figs" :key="f" :src="cardsApi.imageUrl(it.id, `fig${fi + 1}`, it.iv)" class="pm-img" :alt="`図解 ${fi + 1}`" />
           <div v-if="it.extra?.summary" class="pm-sum"><span class="pm-anslab gray">問題の概要</span>{{ it.extra.summary }}</div>
           <button v-if="it.extra?.aim" class="rv-judge" style="margin-top: 10px" @click="showAim = !showAim">{{ showAim ? '出題趣旨を隠す' : '出題趣旨を表示' }}</button>
           <div v-if="showAim" class="pm-sum">{{ it.extra?.aim }}</div>

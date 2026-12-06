@@ -16,7 +16,8 @@
  *                            図表のある問題は原本の図も表示。解答後に正解・要点・解説・図解の画像。計算メモつき
  *   模試（exam。共テ対策）… 過去問と同じ形で選択肢は ①〜（extra.marks）。大問のリード文（原本の画像／文字）を上に出す（問1 は開いた状態）。
  *                            解説は原本の画像（文字表示のときは解説の文字）
- * AP 午後（exam_pm）は CardPmQuestion で出す。
+ * AP 午後（exam_pm）は CardPmQuestion、共テ対策の模試は KyotestQuestionCard（英語学習と同じ作り）で出す。
+ * 原本・解説の画像はタップで拡大表示（ピンチ・ドラッグ。ImageViewerHost）。
  */
 import { computed, onMounted, ref, watch } from 'vue'
 import AuthImage from '@/components/AuthImage.vue'
@@ -271,8 +272,8 @@ function longOptions(s: SubQuestion): boolean {
         <span v-if="fieldLabel" class="ex-field" :class="it.extra?.field">{{ fieldLabel }}</span>
         <span v-if="it.extra?.points" class="ex-field">配点 {{ it.extra.points }}</span>
         <div v-if="it.hasProblemImage" v-seg class="ex-view" role="tablist" aria-label="問題の表示">
-          <button :class="{ on: examView === 'text' }" @click="setExamView('text')">文字</button>
           <button :class="{ on: examView === 'orig' }" @click="setExamView('orig')">原本</button>
+          <button :class="{ on: examView === 'text' }" @click="setExamView('text')">文字</button>
         </div>
       </div>
       <div v-if="hasLead" class="ex-lead" :class="{ open: showLead }">
@@ -281,11 +282,11 @@ function longOptions(s: SubQuestion): boolean {
           {{ it.section }} のリード文
         </button>
         <template v-if="showLead">
-          <AuthImage v-if="examView === 'orig' && it.extra?.leadImage" :src="cardsApi.imageUrl(it.id, 'lead', it.iv)" class="cq-img ex-orig" alt="リード文（原本）" />
+          <AuthImage zoom v-if="examView === 'orig' && it.extra?.leadImage" :src="cardsApi.imageUrl(it.id, 'lead', it.iv)" class="cq-img ex-orig" alt="リード文（原本）" />
           <p v-else class="ex-q ex-leadtext">{{ it.extra?.lead }}</p>
         </template>
       </div>
-      <AuthImage v-if="examView === 'orig' && it.hasProblemImage" :src="cardsApi.imageUrl(it.id, 'problem', it.iv)" class="cq-img ex-orig" alt="問題（原本）" />
+      <AuthImage zoom v-if="examView === 'orig' && it.hasProblemImage" :src="cardsApi.imageUrl(it.id, 'problem', it.iv)" class="cq-img ex-orig" alt="問題（原本）" />
       <template v-else>
         <p class="ex-q">{{ it.front }}</p>
         <div v-if="figureBlocks.length" class="ex-fig">
@@ -302,7 +303,7 @@ function longOptions(s: SubQuestion): boolean {
         </div>
         <div v-if="examHasFigure && it.hasProblemImage" class="ex-origfig">
           <button class="rv-judge" @click="showOrigFigure = !showOrigFigure">{{ showOrigFigure ? '原本の図を隠す' : '原本の図を表示' }}</button>
-          <AuthImage v-if="showOrigFigure" :src="cardsApi.imageUrl(it.id, 'problem', it.iv)" class="cq-img ex-orig" alt="問題（原本）" />
+          <AuthImage zoom v-if="showOrigFigure" :src="cardsApi.imageUrl(it.id, 'problem', it.iv)" class="cq-img ex-orig" alt="問題（原本）" />
         </div>
       </template>
       <div class="cq-opts one ex-opts">
@@ -317,7 +318,7 @@ function longOptions(s: SubQuestion): boolean {
         </div>
         <div v-if="it.extra?.point" class="ex-point"><span class="ex-anslab">要点</span>{{ it.extra.point }}</div>
         <div v-if="showExplainText" class="ex-explain">{{ it.extra?.explain }}</div>
-        <AuthImage v-if="showAnswerImage" :src="cardsApi.imageUrl(it.id, 'answer', it.iv)" class="cq-img ex-zukai" :class="{ orig: explainIsImage }" :alt="explainIsImage ? '解説（原本）' : '図解'" />
+        <AuthImage zoom v-if="showAnswerImage" :src="cardsApi.imageUrl(it.id, 'answer', it.iv)" class="cq-img ex-zukai" :class="{ orig: explainIsImage }" :alt="explainIsImage ? '解説（原本）' : '図解'" />
         <p v-if="it.extra?.check" class="cq-hint">※ 文字起こしのメモ: {{ it.extra.check }}</p>
       </div>
       <!-- 計算用の書き込み欄（保存しない。解答後は正解・解説の下） -->
@@ -327,7 +328,7 @@ function longOptions(s: SubQuestion): boolean {
     <!-- ============ 問題（画像）: 4 択 or 自己判定 ============ -->
     <template v-else-if="isMath || mode === 'image'">
       <div v-if="it.extra?.label" class="cq-label">{{ it.extra.label }}</div>
-      <AuthImage v-if="it.hasProblemImage" :src="cardsApi.imageUrl(it.id, 'problem', it.iv)" class="cq-img" alt="問題" />
+      <AuthImage zoom v-if="it.hasProblemImage" :src="cardsApi.imageUrl(it.id, 'problem', it.iv)" class="cq-img" alt="問題" />
       <p v-else class="cq-sent">{{ it.front }}</p>
       <!-- 計算用の書き込み欄（余白に手書き。保存しない） -->
       <ScratchPad v-if="isMath" :pad-key="`card-${it.id}`" />
@@ -346,14 +347,14 @@ function longOptions(s: SubQuestion): boolean {
           <button class="rv-judge" @click="showDetail = !showDetail">{{ showDetail ? '詳細を隠す' : '詳細を表示' }}</button>
           <div v-if="showDetail" class="cq-ansbox">
             <div class="cq-anslab">解説</div>
-            <AuthImage v-if="it.hasAnswerImage" :src="cardsApi.imageUrl(it.id, 'answer', it.iv)" class="cq-img" alt="解説" />
+            <AuthImage zoom v-if="it.hasAnswerImage" :src="cardsApi.imageUrl(it.id, 'answer', it.iv)" class="cq-img" alt="解説" />
             <p v-else class="cq-sent">（解説の画像はありません）</p>
           </div>
         </div>
       </template>
       <div v-else-if="showAnswer" class="cq-ansbox">
         <div class="cq-anslab">解答・解説</div>
-        <AuthImage v-if="it.hasAnswerImage" :src="cardsApi.imageUrl(it.id, 'answer', it.iv)" class="cq-img" alt="解答" />
+        <AuthImage zoom v-if="it.hasAnswerImage" :src="cardsApi.imageUrl(it.id, 'answer', it.iv)" class="cq-img" alt="解答" />
         <p v-else class="cq-sent">{{ it.back ?? '解答の画像はありません' }}</p>
       </div>
       <p v-else class="cq-hint">答えを考えてから「答えを見る」で解説を表示し、○／× を付けてください（この問題は答えを読み取れなかったので 4 択ではありません）</p>
