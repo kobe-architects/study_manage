@@ -57,6 +57,50 @@ export const FONT_SIZES: { label: string; size: number }[] = [
 ]
 export const DEFAULT_FONT = 30
 export const LINE_HEIGHT = 1.5
+/** 文字の大きさのスライダーの範囲（ページ座標の px） */
+export const FONT_MIN = 16
+export const FONT_MAX = 96
+/** 文字の色（先頭が既定の黒） */
+export const TEXT_COLORS = ['#1c2024', '#e0533d', '#3b50cc', '#2e9d62', '#e08a00', '#8a4fd1', '#8a9099']
+export const TEXT_INK = TEXT_COLORS[0]!
+/** 文字の枠の背景（'' = なし）。蛍光ペンのような淡い色 */
+export const TEXT_BGS = ['', '#fff3a3', '#ffdbe2', '#d9e8ff', '#d8f3e0', '#eceef1']
+
+/** 文字の見た目（新しく作る文字の枠の既定。端末に記憶） */
+export interface TextStyle {
+  fontSize: number
+  color: string
+  bold: boolean
+  bg: string
+}
+const TEXT_STYLE_KEY = 'sm_mn_text'
+export function loadTextStyle(): TextStyle {
+  const d: TextStyle = { fontSize: DEFAULT_FONT, color: TEXT_INK, bold: false, bg: '' }
+  try {
+    const s = JSON.parse(localStorage.getItem(TEXT_STYLE_KEY) ?? 'null') as Partial<TextStyle> | null
+    if (!s) return d
+    const fs = Number(s.fontSize)
+    return {
+      fontSize: Number.isFinite(fs) ? Math.min(FONT_MAX, Math.max(FONT_MIN, fs)) : d.fontSize,
+      color: typeof s.color === 'string' && s.color ? s.color : d.color,
+      bold: !!s.bold,
+      bg: typeof s.bg === 'string' ? s.bg : '',
+    }
+  } catch {
+    return d
+  }
+}
+export function saveTextStyle(s: TextStyle) {
+  localStorage.setItem(TEXT_STYLE_KEY, JSON.stringify(s))
+}
+/** 文字の枠に持たせる見た目（既定の値は持たせず、layout を小さく保つ） */
+export function textStyleProps(s: TextStyle): Partial<MistakeLayoutItem> {
+  const p: Partial<MistakeLayoutItem> = { fontSize: s.fontSize }
+  if (s.color && s.color !== TEXT_INK) p.color = s.color
+  if (s.bold) p.bold = true
+  if (s.bg) p.bg = s.bg
+  return p
+}
 
 let seq = 0
 export function newItemId(prefix = 'i'): string {

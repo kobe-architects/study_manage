@@ -899,6 +899,12 @@ export interface MistakeLayoutItem {
   /** type=text のとき */
   text?: string
   fontSize?: number
+  /** 文字の色（無ければ黒 #1c2024） */
+  color?: string
+  /** 太字 */
+  bold?: boolean
+  /** 枠の背景色（無ければ透明） */
+  bg?: string
   x: number
   y: number
   w: number

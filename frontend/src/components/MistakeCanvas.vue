@@ -20,12 +20,14 @@
  * - 消しゴム: ピクセル消し（なぞった所だけ消す）／オブジェクト消し（触れた線をまるごと消す）を切り替えられる。
  *   消える範囲は小テストの添削と同じ赤い円で表示（画面上で一定の大きさ。拡大するほど細かく消せる。lib/inkErase.ts）
  * - 文字: 空いている所をクリック（タップ）するとその位置に文字の枠ができ、枠の中で入力。枠の縁をつまむと入力中でも移動できる。
- *   何も入力しないまま枠から離れると、その枠は自動で消える
+ *   何も入力しないまま枠から離れると、その枠は自動で消える。選択の道具では枠ごとドラッグで移動、ダブルクリック（長押しメニューの「文字を編集」）で入力に戻る。
+ *   文字の枠を選ぶと（文字の道具では未選択でも）大きさ（スライダー・A−/A+）・太字・文字の色・背景色を変えられる（ユーザー指示 2026-12-07）。
+ *   最後に使った見た目は端末に記憶し（sm_mn_text）、次に作る枠の既定にする。入りきらないときは枠の高さを自動で伸ばす
  * 変更はひとまとまりごとに update:layout で親へ渡す（親が自動保存する）。写真の登録・画像の追加は親に頼む（requestProblem / requestExtra）。
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import ImageCropper from '@/components/ImageCropper.vue'
-import { DEFAULT_FONT, FONT_SIZES, LINE_HEIGHT, NOTE_H, NOTE_W, PEN_COLORS, PEN_WIDTHS, contentBox, newItemId } from '@/lib/mistake'
+import { DEFAULT_FONT, FONT_MAX, FONT_MIN, LINE_HEIGHT, NOTE_H, NOTE_W, PEN_COLORS, PEN_WIDTHS, TEXT_BGS, TEXT_COLORS, TEXT_INK, contentBox, loadTextStyle, newItemId, saveTextStyle, textStyleProps, type TextStyle } from '@/lib/mistake'
 import { clipStroke, strokeHits } from '@/lib/inkErase'
 import { STROKE_KINDS, kindOf, svgPathAttrs } from '@/lib/inkRender'
 import { recognizeShape, straightLine, type InkShape } from '@/lib/inkShapes'
@@ -589,6 +591,8 @@ function discardIfEmpty(id: string) {
   if (!cur || cur.type !== 'text' || (cur.text ?? '').trim()) return
   const ta = stage.value?.querySelector<HTMLTextAreaElement>(`[data-item="${id}"] textarea`)
   if (ta && document.activeElement === ta) return
+  // 見た目のスライダーを触っている間は消さない（文字の道具を離れる・次にフォーカスが外れるときに片づける）
+  if (selectedId.value === id && toolsEl.value?.contains(document.activeElement)) return
   emit('update:layout', { items: props.layout.items.filter((x) => x.id !== id), ink: props.layout.ink })
   if (selectedId.value === id) selectedId.value = null
 }
@@ -601,15 +605,113 @@ watch(tool, (t, prev) => {
 function onTextInput(it: MistakeLayoutItem, e: Event) {
   const text = (e.target as HTMLTextAreaElement).value
   emit('update:layout', { items: props.layout.items.map((x) => (x.id === it.id ? { ...x, text } : x)), ink: props.layout.ink })
+  autoGrow(it.id)
 }
-function setFontSize(size: number) {
-  const it = selected.value
-  if (!it || it.type !== 'text') return
-  commit({ items: props.layout.items.map((x) => (x.id === it.id ? { ...x, fontSize: size } : x)), ink: props.layout.ink })
+
+// ---- 文字の見た目（大きさ・太字・色・背景） ----
+/** 次に作る文字の枠の見た目（最後に使ったもの。端末に記憶） */
+const textStyle = ref<TextStyle>(loadTextStyle())
+const selectedText = computed(() => (selected.value?.type === 'text' ? selected.value : null))
+/** 文字の見た目の道具を出すか（文字の枠を選んでいる、または文字の道具） */
+const showTextTools = computed(() => !!selectedText.value || tool.value === 'text')
+/** 道具に表示する見た目（選んでいる枠があればその枠、無ければ次に作る枠の既定） */
+const curStyle = computed<TextStyle>(() => {
+  const it = selectedText.value
+  if (!it) return textStyle.value
+  return { fontSize: it.fontSize ?? DEFAULT_FONT, color: it.color || TEXT_INK, bold: !!it.bold, bg: it.bg ?? '' }
+})
+function styledItem(x: MistakeLayoutItem, patch: Partial<TextStyle>): MistakeLayoutItem {
+  const next = { ...x }
+  if (patch.fontSize !== undefined) next.fontSize = patch.fontSize
+  if (patch.color !== undefined) {
+    if (patch.color && patch.color !== TEXT_INK) next.color = patch.color
+    else delete next.color
+  }
+  if (patch.bold !== undefined) {
+    if (patch.bold) next.bold = true
+    else delete next.bold
+  }
+  if (patch.bg !== undefined) {
+    if (patch.bg) next.bg = patch.bg
+    else delete next.bg
+  }
+  return next
 }
-/** (x, y)（ページ座標）を左上にして文字の枠を作り、入力できる状態にする */
+/** 見た目を変える: 選んでいる枠に反映し、次に作る枠の既定としても記憶する。
+ *  live = スライダーを動かしている最中（戻すの履歴は動かし始めの 1 回だけ積む） */
+let styleLiveFor: string | null = null
+function setTextStyle(patch: Partial<TextStyle>, live = false) {
+  textStyle.value = { ...curStyle.value, ...patch }
+  saveTextStyle(textStyle.value)
+  const it = selectedText.value
+  if (!it) return
+  const next = { items: props.layout.items.map((x) => (x.id === it.id ? styledItem(x, patch) : x)), ink: props.layout.ink }
+  textSnapshotFor = null // 続けて入力したら、入力の分は別の履歴にする
+  if (live) {
+    if (styleLiveFor !== it.id) {
+      snapshot()
+      styleLiveFor = it.id
+    }
+    emit('update:layout', next)
+  } else {
+    styleLiveFor = null
+    commit(next)
+  }
+  autoGrow(it.id)
+}
+function bumpFont(d: number) {
+  setTextStyle({ fontSize: clamp(curStyle.value.fontSize + d, FONT_MIN, FONT_MAX) })
+}
+function onFontInput(e: Event) {
+  setTextStyle({ fontSize: clamp(Number((e.target as HTMLInputElement).value), FONT_MIN, FONT_MAX) }, true)
+}
+/** 文字が枠に入りきらないときは枠の高さを伸ばす（縮めはしない） */
+function autoGrow(id: string) {
+  nextTick(() => {
+    const ta = stage.value?.querySelector<HTMLTextAreaElement>(`[data-item="${id}"] textarea`)
+    const it = props.layout.items.find((x) => x.id === id)
+    if (!ta || !it) return
+    const need = ta.scrollHeight + (ta.offsetHeight - ta.clientHeight)
+    if (need <= it.h + 1) return
+    emit('update:layout', { items: props.layout.items.map((x) => (x.id === id ? { ...x, h: round(need) } : x)), ink: props.layout.ink })
+  })
+}
+/** 選択の道具で文字の枠をダブルクリックしたら入力に戻る（枠の操作中はステージがポインタを捕まえているので、座標で探す） */
+function onDblClick(e: MouseEvent) {
+  if (tool.value !== 'select') return
+  const it = itemAt(toPage(e as unknown as PointerEvent))
+  if (it?.type === 'text') editText(it)
+}
+/** 見た目の道具を押しても入力中の文字の枠からフォーカスを外さない（空の枠が消えない・続けて入力できる）。スライダーは除く */
+function keepTextFocus(e: MouseEvent) {
+  if (!(e.target as HTMLElement).closest('input')) e.preventDefault()
+}
+/** 文字の枠を入力できる状態にする（選択の道具でダブルクリック・長押しメニューの「文字を編集」） */
+function editText(it: MistakeLayoutItem) {
+  if (it.type !== 'text') return
+  selectedId.value = it.id
+  tool.value = 'text'
+  nextTick(() => {
+    const ta = stage.value?.querySelector<HTMLTextAreaElement>(`[data-item="${it.id}"] textarea`)
+    if (!ta) return
+    ta.focus()
+    ta.setSelectionRange(ta.value.length, ta.value.length)
+  })
+}
+function textBoxStyle(it: MistakeLayoutItem) {
+  const st: Record<string, string> = {
+    fontSize: (it.fontSize ?? DEFAULT_FONT) + 'px',
+    lineHeight: String(LINE_HEIGHT),
+    color: it.color || TEXT_INK,
+    fontWeight: it.bold ? '700' : '400',
+  }
+  if (it.bg) st.background = it.bg
+  return st
+}
+
+/** (x, y)（ページ座標）を左上にして文字の枠を作り、入力できる状態にする（見た目は最後に使ったもの） */
 function createTextAt(x: number, y: number) {
-  const it: MistakeLayoutItem = { id: newItemId('t'), type: 'text', text: '', fontSize: DEFAULT_FONT, x: round(x), y: round(y), w: TEXT_W, h: TEXT_H }
+  const it: MistakeLayoutItem = { id: newItemId('t'), type: 'text', text: '', ...textStyleProps(textStyle.value), x: round(x), y: round(y), w: TEXT_W, h: TEXT_H }
   commit({ items: [...props.layout.items, it], ink: props.layout.ink })
   selectedId.value = it.id
   tool.value = 'text'
@@ -731,11 +833,12 @@ function onContextMenu(e: MouseEvent) {
   if (it) openCtxMenu(it, e.clientX, e.clientY)
 }
 const ctxItem = computed(() => (ctxMenu.value ? props.layout.items.find((x) => x.id === ctxMenu.value!.id) ?? null : null))
-type CtxKey = 'crop' | 'problem' | 'answer' | 'replace' | 'front' | 'back' | 'delete'
+type CtxKey = 'edit' | 'crop' | 'problem' | 'answer' | 'replace' | 'front' | 'back' | 'delete'
 const ctxActions = computed<{ key: CtxKey; label: string; danger?: boolean }[]>(() => {
   const it = ctxItem.value
   if (!it) return []
   const list: { key: CtxKey; label: string; danger?: boolean }[] = []
+  if (it.type === 'text') list.push({ key: 'edit', label: '文字を編集' })
   if (it.type === 'image' && it.imageId) {
     list.push({ key: 'crop', label: 'トリミング' })
     if (it.role === 'problem') list.push({ key: 'replace', label: '問題の写真を差し替え' })
@@ -753,7 +856,8 @@ function ctxAction(key: CtxKey) {
   closeCtxMenu()
   if (!it) return
   selectedId.value = it.id
-  if (key === 'crop') cropping.value = it
+  if (key === 'edit') editText(it)
+  else if (key === 'crop') cropping.value = it
   else if (key === 'problem' && it.imageId) emit('makeProblem', it.imageId)
   else if (key === 'answer' && it.imageId) emit('makeAnswer', it.imageId)
   else if (key === 'replace') emit('requestProblem')
@@ -888,8 +992,33 @@ onBeforeUnmount(() => {
           <button class="tb txt" :disabled="!layout.ink.length" @click="clearInk"><span>全部消す</span></button>
           <label v-if="isTouch" class="chk"><input v-model="fingerDraw" type="checkbox" /><span>指で消す</span></label>
         </div>
-        <div v-else-if="tool === 'text' && selected?.type === 'text'" class="tg sub">
-          <button v-for="f in FONT_SIZES" :key="f.size" class="tb txt" :class="{ on: (selected.fontSize ?? DEFAULT_FONT) === f.size }" @click="setFontSize(f.size)"><span>{{ f.label }}</span></button>
+        <!-- 文字の見た目（選んでいる枠に反映。未選択なら次に作る枠の既定） -->
+        <div v-else-if="showTextTools" class="tg sub ttools" @mousedown="keepTextFocus">
+          <span class="tnote dm">{{ selectedText ? '選択中の文字' : '次の文字' }}</span>
+          <div class="wslider" title="文字の大きさ">
+            <button class="tb mini" aria-label="文字を小さく" :disabled="curStyle.fontSize <= FONT_MIN" @click="bumpFont(-2)"><span class="aa s">A</span></button>
+            <input :value="curStyle.fontSize" type="range" :min="FONT_MIN" :max="FONT_MAX" step="1" aria-label="文字の大きさ" @input="onFontInput" @change="styleLiveFor = null" />
+            <button class="tb mini" aria-label="文字を大きく" :disabled="curStyle.fontSize >= FONT_MAX" @click="bumpFont(2)"><span class="aa l">A</span></button>
+            <span class="wval dm">{{ curStyle.fontSize }}</span>
+          </div>
+          <button class="tb txt" :class="{ on: curStyle.bold }" title="太字" aria-label="太字" @click="setTextStyle({ bold: !curStyle.bold })"><b class="bb">B</b><span>太字</span></button>
+          <div class="colors" role="group" aria-label="文字の色">
+            <span class="wlab">色</span>
+            <button v-for="c in TEXT_COLORS" :key="c" class="sw" :class="{ on: curStyle.color === c }" :style="{ '--c': c }" :aria-label="'文字の色 ' + c" @click="setTextStyle({ color: c })"></button>
+          </div>
+          <div class="colors" role="group" aria-label="背景の色">
+            <span class="wlab">背景</span>
+            <button
+              v-for="c in TEXT_BGS"
+              :key="c || 'none'"
+              class="sw bgsw"
+              :class="{ on: curStyle.bg === c, none: !c }"
+              :style="{ '--c': c || '#ffffff' }"
+              :aria-label="c ? '背景の色 ' + c : '背景なし'"
+              :title="c ? '' : '背景なし'"
+              @click="setTextStyle({ bg: c })"
+            ></button>
+          </div>
         </div>
 
         <div class="tg">
@@ -945,6 +1074,7 @@ onBeforeUnmount(() => {
       @pointercancel="onUp"
       @pointerleave="hover = null"
       @contextmenu.prevent="onContextMenu"
+      @dblclick="onDblClick"
     >
       <!-- 方眼の下敷き（SVG のパターン。画面に固定） -->
       <svg class="grid" aria-hidden="true">
@@ -981,8 +1111,8 @@ onBeforeUnmount(() => {
             v-else
             :value="it.text ?? ''"
             :readonly="tool !== 'text'"
-            :placeholder="tool === 'text' ? '間違えた部分・解説を入力' : ''"
-            :style="{ fontSize: (it.fontSize ?? DEFAULT_FONT) + 'px', lineHeight: LINE_HEIGHT }"
+            :placeholder="tool === 'text' ? '文字を入力' : ''"
+            :style="textBoxStyle(it)"
             spellcheck="false"
             @focus="onTextFocus(it)"
             @blur="onTextBlur(it)"
@@ -1256,6 +1386,47 @@ onBeforeUnmount(() => {
 }
 .sw.on {
   box-shadow: 0 0 0 2px var(--c);
+}
+.ttools .tnote {
+  font-size: 9.5px;
+  font-weight: 700;
+  color: var(--mut);
+  white-space: nowrap;
+  padding-right: 2px;
+}
+.ttools .wslider input[type='range'] {
+  width: 96px;
+}
+.tb.mini {
+  min-width: 30px;
+  height: 34px;
+  padding: 0 2px;
+}
+.aa {
+  font-weight: 700;
+  line-height: 1;
+}
+.aa.s {
+  font-size: 11px;
+}
+.aa.l {
+  font-size: 17px;
+}
+.bb {
+  font-size: 15px;
+  font-weight: 800;
+  line-height: 1;
+}
+/* 背景の色: 枠の付いた四角（「なし」は斜線） */
+.sw.bgsw {
+  border-radius: 5px;
+  box-shadow: 0 0 0 1px #c9ced6;
+}
+.sw.bgsw.on {
+  box-shadow: 0 0 0 2px #1c2024;
+}
+.sw.bgsw.none {
+  background: linear-gradient(to top right, transparent calc(50% - 1px), #e0533d calc(50% - 1px), #e0533d calc(50% + 1px), transparent calc(50% + 1px)), #fff;
 }
 .chk {
   display: flex;

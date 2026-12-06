@@ -93,8 +93,7 @@ export async function drawNoteContent(ctx: CanvasRenderingContext2D, layout: Mis
   for (const it of layout.items) {
     if (it.type !== 'text' || !it.text || problemOnly) continue
     const fs = it.fontSize ?? 30
-    ctx.font = `400 ${fs}px ${FONT}`
-    ctx.fillStyle = INK
+    ctx.font = `${it.bold ? 700 : 400} ${fs}px ${FONT}`
     ctx.textBaseline = 'top'
     ctx.textAlign = 'left'
     const lh = fs * LINE_HEIGHT
@@ -104,6 +103,11 @@ export async function drawNoteContent(ctx: CanvasRenderingContext2D, layout: Mis
     ctx.beginPath()
     ctx.rect(it.x, it.y, it.w, it.h)
     ctx.clip()
+    if (it.bg) {
+      ctx.fillStyle = it.bg
+      ctx.fillRect(it.x, it.y, it.w, it.h)
+    }
+    ctx.fillStyle = it.color || INK
     lines.forEach((ln, i) => {
       const y = it.y + pad + i * lh + (lh - fs) / 2
       if (y > it.y + it.h) return
