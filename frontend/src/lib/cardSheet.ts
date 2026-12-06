@@ -12,14 +12,15 @@ function toMarks(list: [string, 0 | 1 | 2][] | undefined): SheetMark[] {
 function esc(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
 }
-const KIND_TAG: Record<string, string> = { phrase: '表現', example: '例文', problem: '問題', exam: '過去問' }
+const KIND_TAG: Record<string, string> = { phrase: '表現', example: '例文', problem: '問題', exam: '過去問', exam_pm: '午後' }
 
 /**
  * @param items 束の全カード（no 順）
  * @param targetIds 出すカード（null なら全カード）
  */
 export function buildCardSheetSpec(deck: CardDeck, items: CardItem[], targetIds: Set<number> | null, marks: CardMarks, name: string, outputDate: string): SheetSpec {
-  const isCert = deck.subject === 'cert'
+  const isKyotest = deck.subject === 'kyotest'
+  const isCert = deck.subject === 'cert' || isKyotest
   // 資格の過去問は数学と同じ体裁（分類＋問題文の 2 列。問で数える）
   const isMath = deck.subject === 'math' || isCert
   const groups: { key: string; label?: string; title: string; rows: SheetRow[]; from: number; to: number }[] = []
@@ -35,12 +36,12 @@ export function buildCardSheetSpec(deck: CardDeck, items: CardItem[], targetIds:
     }
     g.to = it.no
     // 囲み（表現）は行をつないであるので長い → 90 字で切る
-    const raw = isCert ? `${it.extra?.label ?? ''} ${it.front}`.trim() : isMath ? `${it.front}${it.extra?.subs?.length ? `（${it.extra.subs.length} 問）` : ''}` : it.kind === 'example' ? it.front : `${it.front}${it.back ? `　${it.back}` : ''}`
+    const raw = isKyotest ? `${it.section ?? ''} ${it.extra?.label ?? ''} ${it.front}`.trim() : isCert ? `${it.extra?.label ?? ''} ${it.front}`.trim() : isMath ? `${it.front}${it.extra?.subs?.length ? `（${it.extra.subs.length} 問）` : ''}` : it.kind === 'example' ? it.front : `${it.front}${it.back ? `　${it.back}` : ''}`
     const text = raw.length > 90 ? `${raw.slice(0, 88)}…` : raw
     g.rows.push({
       no: it.no,
       cells: isMath
-        ? [it.section ?? '', text]
+        ? [isKyotest ? it.chapter : (it.section ?? ''), text]
         : [{ html: `<span class="tag ${it.kind === 'example' ? '' : 'p'}">${KIND_TAG[it.kind] ?? it.kind}</span>` }, text],
       marks: toMarks(marks[String(it.no)]),
       group: isMath ? undefined : { key: `${it.chapterNo}|${it.section ?? ''}`, title: (it.section ?? '').replace(/^(\d+\.\d+)\s*/, '$1 ').slice(0, 40) },
@@ -57,14 +58,14 @@ export function buildCardSheetSpec(deck: CardDeck, items: CardItem[], targetIds:
 
   return {
     title: deck.name,
-    badge: isCert ? '資格' : isMath ? '数学' : '英語',
+    badge: isKyotest ? '共テ' : isCert ? '資格' : isMath ? '数学' : '英語',
     headline: `${targetIds ? '選択した範囲' : '全カード'} ・ ${total}${isMath ? '問' : '枚'}${total ? `（No.${groups[0]!.from}–${groups[groups.length - 1]!.to}）` : ''}`,
     name,
     note: `出力日 ${outputDate}`,
     noLabel: 'No',
     noWidth: 8,
     groupColumn: isMath ? undefined : { label: '項目', width: 22 },
-    columns: isCert ? [{ label: '分類', width: 26 }, { label: '問題', width: 20 }] : isMath ? [{ label: 'ITEM', width: 30 }, { label: '問題', width: 16 }] : [{ label: '種類', width: 7 }, { label: '内容', width: 30 }],
+    columns: isCert ? [{ label: isKyotest ? '回' : '分類', width: isKyotest ? 14 : 26 }, { label: '問題', width: 20 }] : isMath ? [{ label: 'ITEM', width: 30 }, { label: '問題', width: 16 }] : [{ label: '種類', width: 7 }, { label: '内容', width: 30 }],
     chapters,
     accent: isMath ? '#2f6fd6' : '#3a8a5c',
   }

@@ -90,7 +90,7 @@ final class StudyExcel
 
         $header = ['No.', '章', '節', '種類', '画像', '問題', '解答', '選択肢（4 択）', '空所の語', '教材ページ', '最終結果', '正解数', '不正解数', '最後に解いた日'];
         $widths = [0 => 6, 1 => 18, 2 => 18, 3 => 9, 4 => 5, 5 => 52, 6 => 40, 7 => 36, 8 => 16, 9 => 9, 10 => 9, 11 => 7, 12 => 8, 13 => 12];
-        $kinds = ['phrase' => '表現', 'example' => '例文', 'problem' => '例題', 'exam' => '過去問'];
+        $kinds = ['phrase' => '表現', 'example' => '例文', 'problem' => '例題', 'exam' => '過去問', 'exam_pm' => '午後'];
 
         $cells = [];
         foreach ($header as $c => $h) {
@@ -105,7 +105,7 @@ final class StudyExcel
                 (string) $it->no,
                 $it->chapter,
                 $it->section,
-                $kinds[$it->kind] ?? $it->kind,
+                $ex['kindLabel'] ?? ($kinds[$it->kind] ?? $it->kind),
                 $it->problem_image || $it->answer_image ? '○' : null,
                 $front,
                 $back,
@@ -142,13 +142,29 @@ final class StudyExcel
 
             return [implode("\n", $en), implode("\n", $ja), null, null];
         }
+        if ($it->kind === 'exam_pm') {
+            // AP 午後: 問題文（タイトル＋本文）・設問ごとの解答例・設問文と解答群
+            $front = trim(($ex['label'] ?? '').' '.$it->front)."\n".implode("\n", array_map('strval', $ex['paras'] ?? []));
+            $ans = [];
+            $qs = [];
+            foreach ($ex['qs'] ?? [] as $sub) {
+                $ans[] = ($sub['id'] ?? '').' '.($sub['answer'] ?? '');
+                $line = ($sub['id'] ?? '').' '.($sub['q'] ?? '');
+                if (! empty($sub['choices'])) {
+                    $line .= '（'.implode(' ／ ', array_map(fn ($c) => trim(($c[0] ?? '').' '.($c[1] ?? '')), $sub['choices'])).'）';
+                }
+                $qs[] = $line;
+            }
+
+            return [$front, implode("\n", $ans), implode("\n", $qs), null];
+        }
         if ($it->kind === 'exam') {
-            // 過去問: 問題文（＋図表）・正解（記号と選択肢の文）・選択肢 ア〜エ
+            // 過去問・模試: 問題文（＋図表）・正解（記号と選択肢の文）・選択肢 ア〜エ（模試は ①〜）
             $front = trim(($ex['label'] ?? '').' '.$it->front);
             if (! empty($ex['figure'])) {
                 $front .= "\n".$ex['figure'];
             }
-            $letters = ['ア', 'イ', 'ウ', 'エ'];
+            $letters = $ex['marks'] ?? ['ア', 'イ', 'ウ', 'エ'];
             $opts = [];
             foreach ($ex['choices'] ?? [] as $i => $c) {
                 $opts[] = ($letters[$i] ?? '').' '.$c;

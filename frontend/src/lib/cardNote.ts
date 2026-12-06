@@ -7,6 +7,7 @@ import client from '@/api/client'
 import { cardsApi } from '@/api/cards'
 import { mistakeApi } from '@/api/mistake'
 import type { CardAnswerResult } from '@/components/CardQuestion.vue'
+import { examMarks } from '@/lib/cardChoices'
 import { INK, MUTED, PRIMARY, paintLines, type Line, type Seg } from '@/lib/grammarNote'
 import type { CardItem, MistakeNoteDetail } from '@/types'
 
@@ -35,7 +36,7 @@ export function renderCardAnswerImage(item: CardItem, result: CardAnswerResult |
   const label = (t: string): Seg => ({ text: `${t}　`, color: MUTED, weight: 700, size: 28 })
   const subs = item.extra?.subs ?? []
   const exam = item.kind === 'exam' ? item.extra : null
-  const choiceOf = (letter: string) => exam?.choices?.[['ア', 'イ', 'ウ', 'エ'].indexOf(letter)] ?? ''
+  const choiceOf = (letter: string) => exam?.choices?.[examMarks(item).indexOf(letter)] ?? ''
   if (exam?.answer) {
     lines.push({ segs: [label('正解'), { text: `${exam.answer}　`, color: PRIMARY, weight: 700, size: 44 }, { text: choiceOf(exam.answer), color: PRIMARY, weight: 700 }], size: 36 })
   } else if (subs.length) {
@@ -58,10 +59,11 @@ export function renderCardAnswerImage(item: CardItem, result: CardAnswerResult |
     lines.push({ segs: [label('あなたの答え'), { text: 'わからない', color: '#c0444f' }], size: 30, gapBefore: 18 })
   }
   if (exam?.point) lines.push({ segs: [label('要点'), { text: exam.point, color: '#8a5a12', weight: 700 }], size: 30, gapBefore: 22 })
-  if (exam?.explain) lines.push({ segs: [{ text: exam.explain, color: INK }], size: 28, gapBefore: 14 })
+  // 模試は原本の解説の画像を説明欄に付けるので、解説の文字は描かない
+  if (exam?.explain && !exam.explainImage) lines.push({ segs: [{ text: exam.explain, color: INK }], size: 28, gapBefore: 14 })
   const foot: string[] = []
   if (deckName) foot.push(`出典: ${deckName}`)
-  if (exam) foot.push([item.chapter, item.extra?.label].filter(Boolean).join(' '))
+  if (exam) foot.push([item.chapter, exam.big ? item.section : null, item.extra?.label].filter(Boolean).join(' '))
   if (item.bookPage) foot.push(`p.${item.bookPage}`)
   if (foot.length) lines.push({ segs: [{ text: foot.join('　'), color: MUTED }], size: 26, gapBefore: 18 })
   return paintLines(lines)

@@ -21,6 +21,8 @@ const router = createRouter({
         { path: 'math', name: 'math', component: () => import('@/views/MathView.vue') },
         // 資格学習（AP試験 過去問 午前 など。学習カードの subject=cert）
         { path: 'cert', name: 'cert', component: () => import('@/views/CertView.vue') },
+        // 共テ対策（公共、政治・経済 模試 など。学習カードの subject=kyotest）
+        { path: 'kyotest', name: 'kyotest', component: () => import('@/views/KyotestView.vue') },
         // 旧 URL（英単語クイズ・英文法・語法）は英語学習の該当タブへ
         { path: 'quiz', name: 'quiz', redirect: { name: 'english', query: { tab: 'vocab' } } },
         { path: 'grammar', name: 'grammar', redirect: { name: 'english', query: { tab: 'scramble' } } },

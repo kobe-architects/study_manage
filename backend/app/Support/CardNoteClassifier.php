@@ -21,6 +21,8 @@ use App\Models\Subject;
  * - 出典: 束に登録した教材名（resource_book_title）に一致する教材（個別学習一覧データ）があればそれ、無ければ文字列
  * 資格学習の過去問（subject=cert）: 科目は名前に「情報」→「資格」を含むもの。中分類は分類（セキュリティ など）の名前で探し、
  *   無ければ大分類「束の名前」の下に分類の名前で作る。見出しは「令和7年度秋期 問1 セキュリティ」
+ * 共テ対策の模試（subject=kyotest）: 科目は名前に「政治」→「公共」→「公民」→「社会」を含むもの。中分類は大分類「束の名前」の下に回（模試 第1回）。
+ *   見出しは「模試 第1回 第2問 問3」
  */
 class CardNoteClassifier
 {
@@ -35,8 +37,14 @@ class CardNoteClassifier
         $sectionName = self::stripNo((string) $item->section);
         $label = trim((string) ($item->extra['label'] ?? '')) ?: ('No.'.$item->no);
         $isCert = $deck->subject === 'cert';
+        $isKyotest = $deck->subject === 'kyotest';
         if ($isCert) {
             $label = trim($item->chapter.' '.$label);
+        }
+        if ($isKyotest) {
+            $label = trim($item->chapter.' '.($item->section ?? '').' '.$label);
+            $sectionName = '';
+            $chapterName = '';
         }
         $out = [
             'subject_id' => null, 'major_category_id' => null, 'mid_category_id' => null, 'study_item_id' => null,
@@ -57,7 +65,7 @@ class CardNoteClassifier
         }
 
         $subject = null;
-        foreach ($isCert ? ['情報', '資格'] : ['数学'] as $word) {
+        foreach ($isKyotest ? ['政治', '公共', '公民', '社会'] : ($isCert ? ['情報', '資格'] : ['数学']) as $word) {
             $subject = Subject::where('user_id', $userId)->where('name', 'like', '%'.$word.'%')->orderBy('sort_order')->orderBy('id')->first();
             if ($subject !== null) {
                 break;
@@ -68,6 +76,14 @@ class CardNoteClassifier
         }
         $out['subject_id'] = $subject->id;
 
+        if ($isKyotest) {
+            // 模試は単元の情報が無いので、大分類「束の名前」の下に回ごとの中分類
+            $mid = self::ensureMid($subject, $deck, (string) $item->chapter);
+            $out['major_category_id'] = $mid->major_category_id;
+            $out['mid_category_id'] = $mid->id;
+
+            return $out;
+        }
         if ($isCert) {
             // 過去問は試験回でなく分類（セキュリティ・データベース など）で分ける
             $mid = self::findMid($subject, $deck, [$sectionName]) ?? self::ensureMid($subject, $deck, $sectionName !== '' ? $sectionName : $deck->name);

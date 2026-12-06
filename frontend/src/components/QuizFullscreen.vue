@@ -13,6 +13,8 @@ defineProps<{
   fixed?: boolean
   /** 問題の幅を広くする（数学の例題: 問題の画像と計算メモを大きく） */
   wide?: boolean
+  /** さらに広く（AP 午後: 本文と設問の 2 段組み） */
+  xwide?: boolean
 }>()
 const emit = defineEmits<{ close: [] }>()
 </script>
@@ -28,10 +30,10 @@ const emit = defineEmits<{ close: [] }>()
       <slot name="head" />
     </header>
     <div class="qf-body">
-      <div class="qf-inner" :class="{ wide }"><slot /></div>
+      <div class="qf-inner" :class="{ wide, xwide }"><slot /></div>
     </div>
     <footer class="qf-foot">
-      <div class="qf-inner" :class="{ wide }">
+      <div class="qf-inner" :class="{ wide: wide || xwide }">
         <div id="qf-fixed" class="qf-fixed" :class="{ on: fixed }"><slot name="fixed" /></div>
         <div class="qf-btns"><slot name="footer" /></div>
       </div>
@@ -110,6 +112,9 @@ const emit = defineEmits<{ close: [] }>()
 }
 .qf-inner.wide {
   max-width: 1000px;
+}
+.qf-inner.xwide {
+  max-width: 1480px;
 }
 .qf-foot {
   flex-shrink: 0;

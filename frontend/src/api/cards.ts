@@ -30,7 +30,7 @@ export const cardsApi = {
   },
 
   /** 問題・解答の画像 URL（要 Bearer。AuthImage で表示）。iv は画像の版（差し替え時のキャッシュ避け） */
-  imageUrl(itemId: number, kind: 'problem' | 'answer', iv?: string): string {
+  imageUrl(itemId: number, kind: 'problem' | 'answer' | 'lead' | `fig${number}`, iv?: string): string {
     return `/cards/items/${itemId}/image/${kind}${iv ? `?v=${iv}` : ''}`
   },
 

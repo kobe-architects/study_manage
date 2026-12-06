@@ -109,9 +109,21 @@ class CardController extends Controller
         return response()->json(['data' => ['bookId' => $book?->id, 'pdfs' => $pdfs]]);
     }
 
-    /** 問題・解答の画像（PDF から切り出した JPEG。過去問の図解は PNG。storage/app/private/cards/ 以下）。生徒が差し替えた画像があればそちら */
+    /**
+     * 問題・解答の画像（PDF から切り出した JPEG。過去問の図解は PNG。storage/app/private/cards/ 以下）。生徒が差し替えた画像があればそちら。
+     * lead = 大問のリード文（共テの模試。extra.leadImage）、fig1〜9 = 図解（AP 午後。extra.figs の N 枚目）
+     */
     public function image(Request $request, CardItem $item, string $kind): BinaryFileResponse
     {
+        if ($kind === 'lead' || str_starts_with($kind, 'fig')) {
+            $ex = $item->extra ?: [];
+            $rel = $kind === 'lead' ? ($ex['leadImage'] ?? null) : ($ex['figs'][(int) substr($kind, 3) - 1] ?? null);
+            abort_unless(is_string($rel) && $rel !== '' && ! str_contains($rel, '..'), 404);
+            $path = storage_path('app/private/cards/'.$rel);
+            abort_unless(is_file($path), 404);
+
+            return response()->file($path, ['Content-Type' => str_ends_with(strtolower($path), '.png') ? 'image/png' : 'image/jpeg', 'Cache-Control' => 'private, max-age=86400']);
+        }
         $custom = CardItemImage::where('user_id', $request->user()->id)->where('card_item_id', $item->id)->where('kind', $kind)->first();
         if ($custom !== null) {
             $path = Storage::disk('local')->path($custom->path);

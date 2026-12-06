@@ -1089,12 +1089,31 @@ export interface GrammarBook {
 }
 
 // ===== 学習カード（鉄緑会 英文法の覚える表現・例文、合格る確率・合格る計算の問題、資格試験の過去問） =====
-/** phrase=囲みの中の覚える表現 / example=例文 / problem=画像の問題 / exam=資格試験の過去問（ア〜エの 4 択。問題文・選択肢は文字、原本の切り抜きつき） */
-export type CardKind = 'phrase' | 'example' | 'problem' | 'exam'
+/**
+ * phrase=囲みの中の覚える表現 / example=例文 / problem=画像の問題 / exam=資格試験の過去問・共テの模試（ア〜エ／①〜の択一。問題文・選択肢は文字、原本の切り抜きつき）
+ * exam_pm=AP 午後（1 問 = 1 枚。本文と設問、設問ごとに解答例を見て ○／×）
+ */
+export type CardKind = 'phrase' | 'example' | 'problem' | 'exam' | 'exam_pm'
 /** 出題形式: translate=和訳（4 択） / fill=空所補充（空所ごとに 4 択） / ja2en=意味→表現 / en2ja=表現→意味（囲みの行ごとに 4 択） / image=問題画像→答えを 4 択（読めない問題は解説画像で自己判定） / exam=過去問（ア〜エ） */
-export type CardMode = 'translate' | 'fill' | 'ja2en' | 'en2ja' | 'image' | 'exam'
-/** 学習カードの教科: english=英語学習 / math=数学学習 / cert=資格学習 */
-export type CardSubject = 'english' | 'math' | 'cert'
+export type CardMode = 'translate' | 'fill' | 'ja2en' | 'en2ja' | 'image' | 'exam' | 'exam_pm'
+/** 学習カードの教科: english=英語学習 / math=数学学習 / cert=資格学習 / kyotest=共テ対策 */
+export type CardSubject = 'english' | 'math' | 'cert' | 'kyotest'
+
+/** AP 午後の設問 1 つ（設問1 a など。同じ設問文の空欄が続くことがある） */
+export interface CardPmSub {
+  /** 設問1 a / 設問2(1) */
+  id: string
+  q?: string
+  /** 解答群 [[記号, 文], ...] */
+  choices?: [string, string][]
+  /** 解答例 */
+  answer: string
+  /** 解答群の記号だけで答えが決まるとき、その記号（複数なら全部。選んだ記号で自動の ○／×） */
+  auto?: string[]
+  explain?: string
+  /** 採点講評 */
+  review?: string
+}
 
 export interface CardDeck {
   id: number
@@ -1174,6 +1193,25 @@ export interface CardItem {
     explain?: string
     /** 過去問: 文字起こしの要確認メモ（選択肢が図のときなど） */
     check?: string
+    /** 模試: 選択肢の記号（①②…。無ければ ア〜エ） */
+    marks?: string[]
+    /** 種類の表示名（模試）。無ければ kind の名前 */
+    kindLabel?: string
+    /** 模試: 大問の番号・解答番号・配点 */
+    big?: number
+    ansNo?: number
+    points?: number
+    /** 模試: 大問のリード文（文字）。画像は extra.leadImage（API の kind=lead） */
+    lead?: string
+    leadImage?: string
+    /** 模試: 解答画像が原本の解説（文字／原本の切替に合わせて出す） */
+    explainImage?: boolean
+    /** AP 午後: 出題趣旨・問題の概要・本文の段落・設問・図解（API の kind=fig1〜） */
+    aim?: string
+    summary?: string
+    paras?: string[]
+    qs?: CardPmSub[]
+    figs?: string[]
   } | null
   page: number | null
   bookPage: string | null

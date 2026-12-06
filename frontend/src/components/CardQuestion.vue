@@ -14,13 +14,16 @@
  * 数学の例題（問題）には、問題の下に手書きの計算メモ（ScratchPad。保存しない）を出す。
  *   過去問（exam。資格学習）… 既定は原本の切り抜き（選択肢の文は下に並べてア〜エで回答）。上の「文字／原本」で問題文・図表の文字表示に切り替え（端末に記憶）。
  *                            図表のある問題は原本の図も表示。解答後に正解・要点・解説・図解の画像。計算メモつき
+ *   模試（exam。共テ対策）… 過去問と同じ形で選択肢は ①〜（extra.marks）。大問のリード文（原本の画像／文字）を上に出す（問1 は開いた状態）。
+ *                            解説は原本の画像（文字表示のときは解説の文字）
+ * AP 午後（exam_pm）は CardPmQuestion で出す。
  */
 import { computed, onMounted, ref, watch } from 'vue'
 import AuthImage from '@/components/AuthImage.vue'
 import CardImageEditor from '@/components/CardImageEditor.vue'
 import ScratchPad from '@/components/ScratchPad.vue'
 import { cardsApi, type CardImageState } from '@/api/cards'
-import { blankParts, blankText, buildSubQuestions, EXAM_LETTERS, normalizeText, type SubQuestion } from '@/lib/cardChoices'
+import { blankParts, blankText, buildSubQuestions, examMarks, normalizeText, type SubQuestion } from '@/lib/cardChoices'
 import { CIRCLED } from '@/lib/grammar'
 import { speak } from '@/lib/design'
 import { haptic } from '@/lib/native'
@@ -76,9 +79,16 @@ const showOrigFigure = ref(true)
 const FIELD_LABEL: Record<string, string> = { T: 'テクノロジ', M: 'マネジメント', S: 'ストラテジ' }
 const fieldLabel = computed(() => FIELD_LABEL[it.value.extra?.field ?? ''] ?? '')
 function choiceText(letter: string): string {
-  const i = (EXAM_LETTERS as readonly string[]).indexOf(letter)
+  const i = examMarks(it.value).indexOf(letter)
   return i >= 0 ? (it.value.extra?.choices?.[i] ?? '') : ''
 }
+/** 模試: 大問のリード文（問1 は開いた状態で出す） */
+const hasLead = computed(() => !!it.value.extra?.lead || !!it.value.extra?.leadImage)
+const showLead = ref(false)
+/** 模試: 解説の画像は原本の解説なので、文字表示のときは解説の文字だけ・原本表示のときは画像だけ */
+const explainIsImage = computed(() => !!it.value.extra?.explainImage && it.value.hasAnswerImage)
+const showExplainText = computed(() => !!it.value.extra?.explain && !(explainIsImage.value && examView.value === 'orig'))
+const showAnswerImage = computed(() => it.value.hasAnswerImage && !(explainIsImage.value && examView.value === 'text' && !!it.value.extra?.explain))
 /** 図表の文字: 「｜」で区切った行が続く部分は表、それ以外は文 */
 const figureBlocks = computed(() => {
   const out: ({ text: string } | { rows: string[][] })[] = []
@@ -160,6 +170,7 @@ function reset() {
   struck.value = new Set()
   editing.value = false
   showOrigFigure.value = true
+  showLead.value = it.value.extra?.q === 1
   emit('canSubmit', false)
 }
 watch(() => [it.value.id, props.mode], reset, { immediate: true })
@@ -214,7 +225,7 @@ function judge(ok: boolean) {
 }
 defineExpose({ submit, giveUp, reveal, peeked })
 
-const kindLabel = computed(() => ({ phrase: '表現', example: '例文', problem: '問題', exam: '過去問' })[it.value.kind])
+const kindLabel = computed(() => it.value.extra?.kindLabel ?? { phrase: '表現', example: '例文', problem: '問題', exam: '過去問', exam_pm: '午後' }[it.value.kind])
 const showAnswer = computed(() => peeked.value || answered.value)
 /** 自己判定の形式で表に出す文字 */
 const frontText = computed(() => (props.mode === 'ja2en' ? (it.value.back ?? it.value.front) : it.value.front))
@@ -258,10 +269,21 @@ function longOptions(s: SubQuestion): boolean {
       <div class="ex-head">
         <span class="cq-label">{{ it.extra?.label }}</span>
         <span v-if="fieldLabel" class="ex-field" :class="it.extra?.field">{{ fieldLabel }}</span>
+        <span v-if="it.extra?.points" class="ex-field">配点 {{ it.extra.points }}</span>
         <div v-if="it.hasProblemImage" v-seg class="ex-view" role="tablist" aria-label="問題の表示">
           <button :class="{ on: examView === 'text' }" @click="setExamView('text')">文字</button>
           <button :class="{ on: examView === 'orig' }" @click="setExamView('orig')">原本</button>
         </div>
+      </div>
+      <div v-if="hasLead" class="ex-lead" :class="{ open: showLead }">
+        <button class="ex-lead-btn" :aria-expanded="showLead" @click="showLead = !showLead">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" :style="{ transform: showLead ? 'rotate(90deg)' : '' }"><path d="M9 6l6 6-6 6" /></svg>
+          {{ it.section }} のリード文
+        </button>
+        <template v-if="showLead">
+          <AuthImage v-if="examView === 'orig' && it.extra?.leadImage" :src="cardsApi.imageUrl(it.id, 'lead', it.iv)" class="cq-img ex-orig" alt="リード文（原本）" />
+          <p v-else class="ex-q ex-leadtext">{{ it.extra?.lead }}</p>
+        </template>
       </div>
       <AuthImage v-if="examView === 'orig' && it.hasProblemImage" :src="cardsApi.imageUrl(it.id, 'problem', it.iv)" class="cq-img ex-orig" alt="問題（原本）" />
       <template v-else>
@@ -294,8 +316,8 @@ function longOptions(s: SubQuestion): boolean {
           <span class="ex-anslab">正解</span><b class="ex-ansletter">{{ subs[0]!.answer }}</b><span>{{ choiceText(subs[0]!.answer) }}</span>
         </div>
         <div v-if="it.extra?.point" class="ex-point"><span class="ex-anslab">要点</span>{{ it.extra.point }}</div>
-        <div v-if="it.extra?.explain" class="ex-explain">{{ it.extra.explain }}</div>
-        <AuthImage v-if="it.hasAnswerImage" :src="cardsApi.imageUrl(it.id, 'answer', it.iv)" class="cq-img ex-zukai" alt="図解" />
+        <div v-if="showExplainText" class="ex-explain">{{ it.extra?.explain }}</div>
+        <AuthImage v-if="showAnswerImage" :src="cardsApi.imageUrl(it.id, 'answer', it.iv)" class="cq-img ex-zukai" :class="{ orig: explainIsImage }" :alt="explainIsImage ? '解説（原本）' : '図解'" />
         <p v-if="it.extra?.check" class="cq-hint">※ 文字起こしのメモ: {{ it.extra.check }}</p>
       </div>
       <!-- 計算用の書き込み欄（保存しない。解答後は正解・解説の下） -->
@@ -439,7 +461,7 @@ function longOptions(s: SubQuestion): boolean {
       </div>
       <!-- 解説（詳細）の画像の編集（生徒ごとの差し替え。教材のページから切り出す／写真から／トリミング） -->
       <div class="cq-imgedit">
-        <button class="rv-judge" :title="it.hasAnswerImage ? '解説の画像を差し替える（教材のページから切り出し・写真・トリミング）' : '解説の画像を追加する'" @click="editing = true">{{ it.hasAnswerImage ? (isExam ? '図解の画像を編集' : isMath ? '解説の画像を編集' : '教材の画像を編集') : '解説の画像を追加' }}</button>
+        <button class="rv-judge" :title="it.hasAnswerImage ? '解説の画像を差し替える（教材のページから切り出し・写真・トリミング）' : '解説の画像を追加する'" @click="editing = true">{{ it.hasAnswerImage ? (isExam ? (explainIsImage ? '解説の画像を編集' : '図解の画像を編集') : isMath ? '解説の画像を編集' : '教材の画像を編集') : '解説の画像を追加' }}</button>
         <span v-if="it.customImages?.includes('answer')" class="cq-custom">差し替え済み</span>
       </div>
       <div v-if="isMath && subs" class="cq-ja2">
@@ -1060,5 +1082,44 @@ function longOptions(s: SubQuestion): boolean {
 .cq-img.ex-zukai {
   margin-top: 12px;
   max-width: 640px;
+}
+.cq-img.ex-zukai.orig {
+  width: auto;
+  max-width: 100%;
+}
+/* 模試: 大問のリード文 */
+.ex-lead {
+  margin-bottom: 12px;
+  padding: 8px 10px;
+  border: 1px solid #e3e6ea;
+  border-radius: 12px;
+  background: #fafbfc;
+}
+.ex-lead.open {
+  background: #fff;
+}
+.ex-lead .cq-img,
+.ex-lead .ex-q {
+  margin-top: 8px;
+}
+.ex-lead-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 4px 6px;
+  border: none;
+  background: none;
+  color: #2f6fa8;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  font-family: inherit;
+}
+.ex-lead-btn svg {
+  transition: transform 0.15s;
+}
+.ex-leadtext {
+  font-size: 15px;
 }
 </style>

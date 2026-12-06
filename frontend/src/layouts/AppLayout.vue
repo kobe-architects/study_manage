@@ -94,6 +94,7 @@ const activeKey = computed(() => {
     english: 'english',
     math: 'math',
     cert: 'cert',
+    kyotest: 'kyotest',
     quiz: 'english',
     vocabulary: 'english',
     review: 'english',

@@ -225,7 +225,7 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::get('/cards/decks/{deck}/items', [CardController::class, 'items']);
         Route::get('/cards/decks/{deck}/checksheet', [CardController::class, 'checksheet']);
         Route::get('/cards/decks/{deck}/export', [CardController::class, 'export']); // 問題と解答の Excel 出力
-        Route::get('/cards/items/{item}/image/{kind}', [CardController::class, 'image'])->where('kind', 'problem|answer');
+        Route::get('/cards/items/{item}/image/{kind}', [CardController::class, 'image'])->where('kind', 'problem|answer|lead|fig[1-9]'); // lead=リード文（共テ）・figN=図解（AP 午後）
         Route::post('/cards/items/{item}/image/{kind}', [CardController::class, 'storeImage'])->where('kind', 'problem|answer'); // 画像の差し替え（生徒ごと）
         Route::delete('/cards/items/{item}/image/{kind}', [CardController::class, 'destroyImage'])->where('kind', 'problem|answer'); // 差し替えを取り消して元の画像に戻す
         Route::get('/cards/decks/{deck}/pdfs', [CardController::class, 'pdfs']); // 対応する教材の PDF（画像の切り出し元）

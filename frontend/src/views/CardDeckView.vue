@@ -7,9 +7,12 @@
  * 数学の例題は解答後に「間違いノートを作成」（問題の切り抜き・正解・解説を 1 ページに。分類とデッキは自動。作成済みなら開く）。
  * 英語学習（EnglishView）・数学学習（MathView）・資格学習（CertView）のタブの中で使う。deckKey で束を指定する。
  * 資格学習の過去問（kind=exam）は試験回（章）に加えて分野（テクノロジ／マネジメント／ストラテジ）・分類で絞り込める。
+ * AP 午後（kind=exam_pm）は 1 問 = 1 枚を CardPmQuestion で出す（答え合わせ → 設問ごとに ○／× → 判定を記録）。
+ * 共テ対策の模試（subject=kyotest・kind=exam）は回（章）ごと。結果に配点の合計（得点）を出す。
  */
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
+import CardPmQuestion from '@/components/CardPmQuestion.vue'
 import CardQuestion, { type CardAnswerResult } from '@/components/CardQuestion.vue'
 import HelpTip from '@/components/HelpTip.vue'
 import QuizFullscreen from '@/components/QuizFullscreen.vue'
@@ -77,9 +80,12 @@ watch(() => props.deckKey, () => load())
 
 const isMath = computed(() => props.subject === 'math')
 const isCert = computed(() => props.subject === 'cert')
-/** 章の呼び方（英語=週・数学=章・資格=試験回）と数え方 */
-const chapLabel = computed(() => (isCert.value ? '試験回' : isMath.value ? '章' : '週'))
-const unit = computed(() => (isMath.value || isCert.value ? '問' : '枚'))
+const isKyotest = computed(() => props.subject === 'kyotest')
+/** AP 午後の束（1 問 = 1 枚の長文） */
+const isPmDeck = computed(() => all.value.length > 0 && all.value.every((c) => c.kind === 'exam_pm'))
+/** 章の呼び方（英語=週・数学=章・資格=試験回・共テ=回）と数え方 */
+const chapLabel = computed(() => (isKyotest.value ? '回' : isCert.value ? '試験回' : isMath.value ? '章' : '週'))
+const unit = computed(() => (isMath.value || isCert.value || isKyotest.value ? '問' : '枚'))
 
 // ---- 章 ----
 const chapters = computed(() => {
@@ -144,13 +150,18 @@ const KIND_INFO: Record<CardKind, { label: string; bg: string; fg: string }> = {
   example: { label: '例文', bg: '#eef7f0', fg: '#3a8a5c' },
   problem: { label: '問題', bg: '#fff4e5', fg: '#b7681a' },
   exam: { label: '過去問', bg: '#eaf3fb', fg: '#2f6fa8' },
+  exam_pm: { label: '午後', bg: '#f3eefb', fg: '#6b4fb0' },
+}
+/** 種類の表示名（模試は extra.kindLabel） */
+function kindLabelOf(c: CardItem): string {
+  return c.extra?.kindLabel ?? KIND_INFO[c.kind].label
 }
 const kindCounts = computed(() => {
   const m: Partial<Record<CardKind, number>> = {}
   for (const c of all.value) m[c.kind] = (m[c.kind] ?? 0) + 1
   return m
 })
-const kinds = computed(() => (['phrase', 'example', 'problem', 'exam'] as CardKind[]).filter((k) => kindCounts.value[k]))
+const kinds = computed(() => (['phrase', 'example', 'problem', 'exam', 'exam_pm'] as CardKind[]).filter((k) => kindCounts.value[k]))
 const kindSel = ref<CardKind[]>([])
 function toggleKind(k: CardKind) {
   kindSel.value = kindSel.value.includes(k) ? kindSel.value.filter((x) => x !== k) : [...kindSel.value, k]
@@ -176,13 +187,19 @@ watch([exMode, phMode], () => {
 /** カードごとの出題形式 */
 function modeOf(c: CardItem): CardMode {
   if (c.kind === 'exam') return 'exam'
+  if (c.kind === 'exam_pm') return 'exam_pm'
   if (c.kind === 'problem') return 'image'
   // 空所（太字）の無い例文は和訳で出す
   if (c.kind === 'example') return exMode.value === 'fill' && !(c.extra?.blanks ?? []).length ? 'translate' : exMode.value
   if (!c.back) return 'en2ja' // 表（画像だけ）などは表現→画像
   return phMode.value
 }
-const MODE_LABEL: Record<CardMode, string> = { translate: '和訳', fill: '空所補充', ja2en: '意味→表現', en2ja: '表現→意味', image: '問題', exam: '過去問' }
+const MODE_LABEL: Record<CardMode, string> = { translate: '和訳', fill: '空所補充', ja2en: '意味→表現', en2ja: '表現→意味', image: '問題', exam: '過去問', exam_pm: '午後' }
+
+const PM_HELP =
+  '試験回・分野・分類（情報セキュリティ など）・出題対象で絞り込み、「開始」で全画面で 1 問ずつ解きます（1 問 = 1 枚）。\n広い画面では左に問題文、右に設問を並べます。設問ごとに自分の答えを書けます（保存しません）。解答群のある設問は記号をタップして選びます。\n「答え合わせ」で設問ごとに解答例・解説・採点講評を表示します。設問ごとに ○／× を付けて「判定を記録」。○ が 6 割以上なら正解として記録します（記号を選んだ設問は自動で付きます）。\n解答後に要点・図解・問題の概要を表示します。回答は忘却曲線に沿って次の復習日が決まり、期限が来ると「今日の復習」に数えられます。'
+const KYOTEST_HELP =
+  '回・出題対象で絞り込み、「開始」で全画面で 1 問ずつ解きます。①〜のボタンで回答します（選択肢の文をタップすると消去法の取り消し線）。\n問題は「原本」（問題冊子の切り抜き）で表示します。「文字」に切り替えると文字起こしで表示します（選んだ表示は端末に記憶）。大問のリード文は問題の上の「リード文」で開閉します（問1 は開いた状態）。\n解答後に正解と解説を表示します。結果には配点の合計（得点）も出ます。正解でも自信がなければ「あいまい」を付けられます（チェックシートでは青の日付）。\n回答は忘却曲線に沿って次の復習日が決まり、期限が来ると「今日の復習」に数えられます。'
 
 // ---- 過去問の分野・分類（資格学習） ----
 const FIELDS: { key: 'T' | 'M' | 'S'; label: string }[] = [
@@ -314,7 +331,8 @@ interface QuizResult extends CardAnswerResult {
 }
 const quiz = reactive<{ list: CardItem[]; index: number; results: (QuizResult | undefined)[]; review: boolean }>({ list: [], index: 0, results: [], review: false })
 const session = ref<{ pool: CardItem[]; offset: number; size: number } | null>(null)
-const cardRef = ref<InstanceType<typeof CardQuestion> | null>(null)
+/** 出題中のカードの部品（CardQuestion / CardPmQuestion。どちらも submit・giveUp を持つ） */
+const cardRef = ref<{ submit: () => void; giveUp: () => void } | null>(null)
 const canSubmit = ref(false)
 const peeked = ref(false)
 const timer = new QuestionTimer()
@@ -394,8 +412,26 @@ const progress = computed(() => (quiz.list.length ? Math.round(((quiz.index + 1)
 const isLast = computed(() => quiz.index + 1 >= quiz.list.length)
 /** 4 択で出せるカード（選択肢をそろえてから「解答」）。4 択にできないカードは「答えを見る」→ ○／× */
 const needsSubmit = computed(() => !!current.value && buildSubQuestions(current.value, currentMode.value, all.value) !== null)
-const primaryLabel = computed(() => (currentResult.value ? (isLast.value ? '結果を見る' : '次の問題へ') : needsSubmit.value ? '解答' : peeked.value ? '○／× を選んでください' : '答えを見る'))
-const primaryDisabled = computed(() => (currentResult.value ? false : needsSubmit.value ? !canSubmit.value : peeked.value))
+/** AP 午後: 答え合わせ → 設問ごとに ○／× → 判定を記録（canSubmit = 全設問に付けた） */
+const isPmCur = computed(() => current.value?.kind === 'exam_pm')
+const primaryLabel = computed(() =>
+  currentResult.value
+    ? isLast.value
+      ? '結果を見る'
+      : '次の問題へ'
+    : isPmCur.value
+      ? !peeked.value
+        ? '答え合わせ'
+        : canSubmit.value
+          ? '判定を記録'
+          : '設問ごとに ○／× を付けてください'
+      : needsSubmit.value
+        ? '解答'
+        : peeked.value
+          ? '○／× を選んでください'
+          : '答えを見る',
+)
+const primaryDisabled = computed(() => (currentResult.value ? false : isPmCur.value ? peeked.value && !canSubmit.value : needsSubmit.value ? !canSubmit.value : peeked.value))
 function primary() {
   if (currentResult.value) next()
   else cardRef.value?.submit()
@@ -520,13 +556,24 @@ function onKey(e: KeyboardEvent) {
   else if (currentResult.value && (e.key === 'Enter' || e.key === 'ArrowRight')) {
     e.preventDefault()
     next()
-  } else if (!currentResult.value && (e.key === ' ' || e.key === 'Enter') && (!needsSubmit.value || canSubmit.value)) {
+  } else if (!currentResult.value && (e.key === ' ' || e.key === 'Enter') && (isPmCur.value ? !peeked.value || canSubmit.value : !needsSubmit.value || canSubmit.value)) {
     e.preventDefault()
     cardRef.value?.submit()
   }
 }
 const score = computed(() => ({ correct: quiz.results.filter((r) => r?.isCorrect).length, total: quiz.list.length }))
 const resultPct = computed(() => (score.value.total ? Math.round((score.value.correct / score.value.total) * 100) : 0))
+/** 模試: 配点の合計（得点）。配点の無い束は null */
+const points = computed(() => {
+  let total = 0
+  let got = 0
+  quiz.list.forEach((c, i) => {
+    const p = c.extra?.points ?? 0
+    total += p
+    if (quiz.results[i]?.isCorrect) got += p
+  })
+  return total ? { total, got } : null
+})
 const resultColor = computed(() => (resultPct.value >= 80 ? '#2e9d62' : resultPct.value >= 50 ? '#d98a2b' : '#cf5563'))
 const incorrectList = computed(() => quiz.list.filter((_, i) => quiz.results[i] && !quiz.results[i]!.isCorrect))
 const unsureList = computed(() => quiz.list.filter((_, i) => quiz.results[i]?.isCorrect && quiz.results[i]!.unsure))
@@ -544,6 +591,8 @@ function retryIncorrect() {
 }
 /** 結果一覧・リスト用の表示 */
 function preview(c: CardItem): string {
+  if (c.kind === 'exam_pm') return `${c.extra?.label ?? ''} 〔${c.section ?? ''}〕 ${c.front}`.trim()
+  if (c.kind === 'exam' && c.extra?.big) return `${c.section ?? ''} ${c.extra?.label ?? ''} ${c.front}`.trim()
   if (c.kind === 'exam') return `${c.extra?.label ?? ''} ${c.front}`.trim()
   if (c.kind === 'problem') return `${c.section ?? ''} ${c.front}`.trim()
   if (c.kind === 'phrase' && c.extra?.rows?.length) return `${c.extra.rows.map((r) => r.en).join(' ／ ')}`
@@ -613,7 +662,7 @@ watch([listQ, listChapter, listStatus], () => (listLimit.value = 60))
         <div class="card" style="padding: 20px">
           <div style="display: flex; align-items: center; gap: 8px; margin-bottom: 14px">
             <div style="font-size: 15px; font-weight: 700">出題設定</div>
-            <HelpTip :text="isCert ? '試験回・分野・分類・出題対象で絞り込み、「開始」で全画面で 1 問ずつ解きます。ア〜エのボタンで回答します（選択肢の文をタップすると消去法の取り消し線）。\n問題は「原本」（問題冊子の切り抜き）で表示します。「文字」（文字起こし）に切り替えると拡大しなくても読みやすく、図表のある問題は文字の下に原本の図も出ます（選んだ表示は端末に記憶）。\n解答後に正解・要点・解説・図解を表示します。正解でも自信がなければ「あいまい」を付けられます（チェックシートでは青の日付）。\n回答は忘却曲線に沿って次の復習日が決まり、期限が来ると「今日の復習」に数えられます。' : isMath ? '章・出題対象で絞り込み、「開始」で全画面で 1 問ずつ解きます。例題の画像を見て解き、小問ごとに答えを 4 つから選んで「解答」。解答後は「詳細を表示」で解説の画像を見られます。\n答えを読み取れなかった例題は「答えを見る」で解説を表示して ○／× を自分で付けます。読み取った答えが違うときは「正解にする／不正解にする」で直せます。\n正解でも自信がなければ「あいまい」を付けられます（チェックシートでは青の日付）。\n回答は忘却曲線に沿って次の復習日が決まり、期限が来ると「今日の復習」に数えられます。' : '週・種類・形式・出題対象で絞り込み、「開始」で全画面で 1 枚ずつ解答します。すべて 4 択です。\n例文は「和訳」（正しい和訳を選ぶ）か「空所補充」（太字の語に入る語句を選ぶ）、囲みの表現は「意味→表現」か「表現→意味」で、囲み 1 つを 1 枚として行ごとに選びます（全部正解で正解）。\n正解でも自信がなければ「あいまい」を付けられます（チェックシートでは青の日付）。\n回答は忘却曲線に沿って次の復習日が決まり、期限が来ると「今日の復習」に数えられます。'" />
+            <HelpTip :text="isPmDeck ? PM_HELP : isKyotest ? KYOTEST_HELP : isCert ? '試験回・分野・分類・出題対象で絞り込み、「開始」で全画面で 1 問ずつ解きます。ア〜エのボタンで回答します（選択肢の文をタップすると消去法の取り消し線）。\n問題は「原本」（問題冊子の切り抜き）で表示します。「文字」（文字起こし）に切り替えると拡大しなくても読みやすく、図表のある問題は文字の下に原本の図も出ます（選んだ表示は端末に記憶）。\n解答後に正解・要点・解説・図解を表示します。正解でも自信がなければ「あいまい」を付けられます（チェックシートでは青の日付）。\n回答は忘却曲線に沿って次の復習日が決まり、期限が来ると「今日の復習」に数えられます。' : isMath ? '章・出題対象で絞り込み、「開始」で全画面で 1 問ずつ解きます。例題の画像を見て解き、小問ごとに答えを 4 つから選んで「解答」。解答後は「詳細を表示」で解説の画像を見られます。\n答えを読み取れなかった例題は「答えを見る」で解説を表示して ○／× を自分で付けます。読み取った答えが違うときは「正解にする／不正解にする」で直せます。\n正解でも自信がなければ「あいまい」を付けられます（チェックシートでは青の日付）。\n回答は忘却曲線に沿って次の復習日が決まり、期限が来ると「今日の復習」に数えられます。' : '週・種類・形式・出題対象で絞り込み、「開始」で全画面で 1 枚ずつ解答します。すべて 4 択です。\n例文は「和訳」（正しい和訳を選ぶ）か「空所補充」（太字の語に入る語句を選ぶ）、囲みの表現は「意味→表現」か「表現→意味」で、囲み 1 つを 1 枚として行ごとに選びます（全部正解で正解）。\n正解でも自信がなければ「あいまい」を付けられます（チェックシートでは青の日付）。\n回答は忘却曲線に沿って次の復習日が決まり、期限が来ると「今日の復習」に数えられます。'" />
           </div>
 
           <div class="row-between" style="margin-bottom: 6px">
@@ -737,8 +786,8 @@ watch([listQ, listChapter, listStatus], () => (listLimit.value = 60))
           <div v-else class="qlist">
             <button v-for="c in listRows" :key="c.id" class="qrow" @click="startFrom(c)">
               <span class="q-no dm">{{ c.no }}</span>
-              <span class="q-fmt" :style="{ background: KIND_INFO[c.kind].bg, color: KIND_INFO[c.kind].fg }">{{ KIND_INFO[c.kind].label }}</span>
-              <span class="q-text" :class="{ dm: c.kind !== 'problem' && c.kind !== 'exam' }">{{ preview(c) }}</span>
+              <span class="q-fmt" :style="{ background: KIND_INFO[c.kind].bg, color: KIND_INFO[c.kind].fg }">{{ kindLabelOf(c) }}</span>
+              <span class="q-text" :class="{ dm: c.kind !== 'problem' && c.kind !== 'exam' && c.kind !== 'exam_pm' }">{{ preview(c) }}</span>
               <span v-if="c.stat?.review?.isDue" class="q-due">復習</span>
               <span class="q-st" :style="{ color: statusOf(c).c }">{{ statusOf(c).t }}</span>
             </button>
@@ -754,6 +803,7 @@ watch([listQ, listChapter, listStatus], () => (listLimit.value = 60))
         <div class="card" style="padding: 30px 26px; text-align: center; margin-bottom: 16px; border-radius: 18px">
           <div style="font-size: 13px; color: var(--faint); margin-bottom: 8px">{{ quiz.review ? '今日の復習 結果' : '結果' }}</div>
           <div class="dm" :style="{ fontSize: '48px', fontWeight: 700, color: resultColor, lineHeight: 1 }">{{ resultPct }}<span style="font-size: 22px">%</span></div>
+          <div v-if="points" style="font-size: 15px; font-weight: 700; color: #1c2024; margin-top: 8px">得点 {{ points.got }} / {{ points.total }} 点</div>
           <div style="font-size: 14px; color: var(--mut); margin-top: 6px">{{ score.correct }} / {{ score.total }} 正解<span v-if="avgMs !== null">　・　1問あたり {{ fmtSec(avgMs) }}</span></div>
           <div v-if="session" style="font-size: 12px; color: var(--faint); margin-top: 8px">
             {{ session.offset + 1 }}〜{{ Math.min(session.offset + session.size, session.pool.length) }} 枚目 / 全 {{ session.pool.length }} 枚
@@ -765,10 +815,10 @@ watch([listQ, listChapter, listStatus], () => (listLimit.value = 60))
           <div v-for="c in incorrectList" :key="c.id" class="res-row">
             <div style="display: flex; align-items: center; gap: 8px; margin-bottom: 3px">
               <span class="q-no dm">No.{{ c.no }}</span>
-              <span class="q-fmt" :style="{ background: KIND_INFO[c.kind].bg, color: KIND_INFO[c.kind].fg }">{{ KIND_INFO[c.kind].label }}</span>
+              <span class="q-fmt" :style="{ background: KIND_INFO[c.kind].bg, color: KIND_INFO[c.kind].fg }">{{ kindLabelOf(c) }}</span>
               <span style="font-size: 11px; color: var(--faint)">{{ c.chapter }}</span>
             </div>
-            <div :class="{ dm: c.kind !== 'problem' && c.kind !== 'exam' }" style="font-size: 13.5px; line-height: 1.6">{{ preview(c) }}</div>
+            <div :class="{ dm: c.kind !== 'problem' && c.kind !== 'exam' && c.kind !== 'exam_pm' }" style="font-size: 13.5px; line-height: 1.6">{{ preview(c) }}</div>
             <div v-if="c.back && c.kind !== 'problem'" style="font-size: 13px; color: var(--primary); font-weight: 600; margin-top: 2px">{{ c.kind === 'exam' ? `正解 ${c.extra?.answer ?? ''}　${c.back}` : c.back }}</div>
             <div v-if="c.stat?.review" style="font-size: 11px; color: var(--faint); margin-top: 2px">次回: {{ c.stat.review.intervalLabel }}後</div>
           </div>
@@ -780,10 +830,10 @@ watch([listQ, listChapter, listStatus], () => (listLimit.value = 60))
           <div v-for="c in unsureList" :key="c.id" class="res-row">
             <div style="display: flex; align-items: center; gap: 8px; margin-bottom: 3px">
               <span class="q-no dm">No.{{ c.no }}</span>
-              <span class="q-fmt" :style="{ background: KIND_INFO[c.kind].bg, color: KIND_INFO[c.kind].fg }">{{ KIND_INFO[c.kind].label }}</span>
+              <span class="q-fmt" :style="{ background: KIND_INFO[c.kind].bg, color: KIND_INFO[c.kind].fg }">{{ kindLabelOf(c) }}</span>
               <span style="font-size: 11px; color: var(--faint)">{{ c.chapter }}</span>
             </div>
-            <div :class="{ dm: c.kind !== 'problem' && c.kind !== 'exam' }" style="font-size: 13.5px; line-height: 1.6">{{ preview(c) }}</div>
+            <div :class="{ dm: c.kind !== 'problem' && c.kind !== 'exam' && c.kind !== 'exam_pm' }" style="font-size: 13.5px; line-height: 1.6">{{ preview(c) }}</div>
             <div v-if="c.back && c.kind !== 'problem'" style="font-size: 13px; color: var(--primary); font-weight: 600; margin-top: 2px">{{ c.kind === 'exam' ? `正解 ${c.extra?.answer ?? ''}　${c.back}` : c.back }}</div>
             <div v-if="c.stat?.review" style="font-size: 11px; color: var(--faint); margin-top: 2px">次回: {{ c.stat.review.intervalLabel }}後</div>
           </div>
@@ -799,8 +849,23 @@ watch([listQ, listChapter, listStatus], () => (listLimit.value = 60))
 
     <!-- ============ QUIZ（全画面） ============ -->
     <Transition name="ui-modal">
-      <QuizFullscreen v-if="phase === 'quiz' && current" :progress="progress" :counter="`${quiz.index + 1}/${quiz.list.length}`" :fixed="!needsSubmit" :wide="isMath || isCert" @close="exitQuiz">
+      <QuizFullscreen v-if="phase === 'quiz' && current" :progress="progress" :counter="`${quiz.index + 1}/${quiz.list.length}`" :fixed="!needsSubmit && !isPmCur" :wide="isMath || isCert || isKyotest" :xwide="isPmCur" @close="exitQuiz">
+        <CardPmQuestion
+          v-if="isPmCur"
+          ref="cardRef"
+          :key="current.id + ':pm'"
+          :item="current"
+          :mode="currentMode"
+          :result="currentResult"
+          :pool="all"
+          @answer="onAnswer"
+          @can-submit="canSubmit = $event"
+          @unsure="onUnsure"
+          @override="onOverride"
+          @revealed="peeked = true"
+        />
         <CardQuestion
+          v-else
           ref="cardRef"
           :key="current.id + ':' + currentMode"
           :item="current"

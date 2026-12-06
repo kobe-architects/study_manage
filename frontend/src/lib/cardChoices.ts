@@ -39,10 +39,14 @@ function shuffleWith<T>(arr: T[], rand: () => number): T[] {
   }
   return a
 }
-const MODE_SEED: Record<CardMode, number> = { translate: 1, fill: 2, ja2en: 3, en2ja: 4, image: 5, exam: 6 }
+const MODE_SEED: Record<CardMode, number> = { translate: 1, fill: 2, ja2en: 3, en2ja: 4, image: 5, exam: 6, exam_pm: 7 }
 
 /** 過去問の選択肢の記号（この順に並べる。問題文や解説が「ア」「イ」で選択肢を指すので混ぜない） */
 export const EXAM_LETTERS = ['ア', 'イ', 'ウ', 'エ'] as const
+/** 過去問・模試の選択肢の記号（模試は extra.marks の ①②…、過去問は ア〜エ） */
+export function examMarks(item: CardItem): string[] {
+  return item.extra?.marks?.length ? [...item.extra.marks] : [...EXAM_LETTERS]
+}
 
 export function normalizeText(s: string): string {
   return s
@@ -122,9 +126,12 @@ export function buildSubQuestions(item: CardItem, mode: CardMode, pool: CardItem
   if (item.kind === 'exam') {
     const ans = item.extra?.answer
     const choices = item.extra?.choices ?? []
-    if (!ans || !EXAM_LETTERS.includes(ans as (typeof EXAM_LETTERS)[number]) || choices.length < 2) return null
-    return [{ key: 'q', label: null, prompt: null, answer: ans, options: [...EXAM_LETTERS] }]
+    const marks = examMarks(item)
+    if (!ans || !marks.includes(ans) || choices.length < 2) return null
+    return [{ key: 'q', label: null, prompt: null, answer: ans, options: marks }]
   }
+  // AP 午後は設問ごとの自己判定（CardPmQuestion）
+  if (item.kind === 'exam_pm') return null
 
   // ---- 問題（合格る）: データの答えと誤答 ----
   if (item.kind === 'problem' || mode === 'image') {
