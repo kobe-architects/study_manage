@@ -106,6 +106,15 @@ class VocabularyService
             return $count > 0 ? $sorted->take($count)->values() : $sorted;
         }
 
+        // 3-2. 回答数の少ない順（正解＋不正解の回数が少ない単語から。同じ回数どうしはランダム。ユーザー指示 2026-12-07）
+        if (! empty($params['least'])) {
+            $sorted = $pool->shuffle()
+                ->sortBy(fn (Vocabulary $v) => (int) ($v->userStat?->correct_count ?? 0) + (int) ($v->userStat?->incorrect_count ?? 0))
+                ->values();
+
+            return $count > 0 ? $sorted->take($count)->values() : $sorted;
+        }
+
         // 4. 全件
         if ($count <= 0) {
             return $pool->shuffle()->values();

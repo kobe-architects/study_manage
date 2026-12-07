@@ -27,7 +27,7 @@ import { buildSubQuestions } from '@/lib/cardChoices'
 import { createCardNote } from '@/lib/cardNote'
 import { buildCardSheetSpec } from '@/lib/cardSheet'
 import { attachRecordMarks, openCheckSheet } from '@/lib/checkSheet'
-import { shuffle } from '@/lib/design'
+import { leastAnsweredFirst, shuffle, type OrderMode } from '@/lib/design'
 import { saveFile } from '@/lib/native'
 import { cardCache, mistakeNoteExists, openInTab, releaseTab, reserveTab } from '@/lib/noteLink'
 import { QuestionTimer } from '@/lib/quizTimer'
@@ -295,7 +295,9 @@ function matchField(c: CardItem): boolean {
 // ---- 出題対象・順・数 ----
 type Target = 'all' | 'unanswered' | 'incorrect' | 'unsure' | 'due'
 const target = ref<Target>('all')
-const ordered = ref(false) // 出題順のデフォルトは「ランダム」（ユーザー指示 2026-12-02）
+/** 出題順: 順番／ランダム（既定。ユーザー指示 2026-12-02）／少ない順（回答数の少ない問題から。同数はランダム。ユーザー指示 2026-12-07） */
+const orderMode = ref<OrderMode>('random')
+const ordered = computed(() => orderMode.value === 'ordered')
 const count = ref(10)
 const wantCount = computed(() => {
   const n = Number(count.value)
@@ -430,7 +432,7 @@ function start() {
     ui.notify('回答する分野を選んでください')
     return
   }
-  const base = ordered.value || target.value === 'due' ? pool.value : shuffle(pool.value)
+  const base = ordered.value || target.value === 'due' ? pool.value : orderMode.value === 'least' ? leastAnsweredFirst(pool.value, (c) => (c.stat?.correct ?? 0) + (c.stat?.incorrect ?? 0)) : shuffle(pool.value)
   const size = wantCount.value || base.length
   const list = base.slice(0, size)
   if (!list.length) {
@@ -846,12 +848,14 @@ watch([listQ, listChapter, listStatus], () => (listLimit.value = 60))
             <button :class="{ on: target === 'due' }" @click="target = 'due'">復習期限</button>
           </div>
 
-          <div style="display: flex; gap: 14px; margin: 12px 0 14px">
-            <div style="flex: 1">
+          <div style="display: flex; flex-wrap: wrap; gap: 12px 14px; margin: 12px 0 14px">
+            <!-- 出題順は 3 択（順番・ランダム・少ない順）なので 1 行に -->
+            <div style="flex: 1 1 100%">
               <div class="lab">出題順</div>
               <div v-seg class="seg3">
-                <button :class="{ on: ordered }" @click="ordered = true">順番</button>
-                <button :class="{ on: !ordered }" @click="ordered = false">ランダム</button>
+                <button :class="{ on: orderMode === 'ordered' }" @click="orderMode = 'ordered'">順番</button>
+                <button :class="{ on: orderMode === 'random' }" @click="orderMode = 'random'">ランダム</button>
+                <button :class="{ on: orderMode === 'least' }" title="回答した回数の少ない問題から出題（同じ回数どうしはランダム）" @click="orderMode = 'least'">少ない順</button>
               </div>
             </div>
             <div style="flex: 1">
@@ -1254,6 +1258,7 @@ button.vstat.due:disabled .due-go {
 }
 .seg3 button {
   flex: 1;
+  white-space: nowrap;
   min-width: 70px;
   padding: 9px 6px;
   border: none;

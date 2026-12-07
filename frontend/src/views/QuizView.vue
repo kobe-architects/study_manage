@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { examplesOf } from '@/lib/vocabExamples'
 import { useRouter } from 'vue-router'
-import { shuffle, speak } from '@/lib/design'
+import { leastAnsweredFirst, shuffle, speak, type OrderMode } from '@/lib/design'
 import { playResultSound } from '@/lib/sound'
 import SeToggle from '@/components/SeToggle.vue'
 import { openVocabCheckSheet } from '@/lib/vocabSheet'
@@ -42,7 +42,11 @@ const secSel = ref<Record<number, boolean>>({})
 const impSel = ref<number[]>([]) // 重要度絞り込み（空=全件）
 const labelSel = ref<VocabularyLabel[]>([]) // ラベル絞り込み（空=全件）
 const quizType = ref<QuizType>('choice')
-const ordered = ref(false) // 出題順のデフォルトは「ランダム」（ユーザー指示 2026-12-02）
+/** 出題順: ランダム（既定。ユーザー指示 2026-12-02）／順番／少ない順（回答数の少ない単語から。同数はランダム。選定はサーバー。ユーザー指示 2026-12-07） */
+const orderMode = ref<OrderMode>('random')
+const ordered = computed(() => orderMode.value === 'ordered')
+/** 単語の回答数（正解＋不正解） */
+const answersOf = (w: Vocabulary) => (w.learningStat?.correctCount ?? 0) + (w.learningStat?.incorrectCount ?? 0)
 const count = ref(10)
 const incorrectOnly = ref(false)
 const wq = ref('')
@@ -105,9 +109,13 @@ const printSelection = computed(() => {
   const base = printWords.value.slice()
   const ordered2 = ordered.value
     ? [...base].sort((a, b) => a.sectionId - b.sectionId || a.sortOrder - b.sortOrder)
-    : shuffle(base)
+    : orderMode.value === 'least'
+      ? leastAnsweredFirst(base, answersOf)
+      : shuffle(base)
   return wantCount.value > 0 ? ordered2.slice(0, wantCount.value) : ordered2
 })
+/** フラッシュカードの単語（少ない順なら回答数の少ない単語から。ランダムはプレーヤー側で混ぜる） */
+const flashWords = computed(() => (orderMode.value === 'least' ? leastAnsweredFirst(printWords.value, answersOf) : printWords.value))
 function openPrint() {
   if (!printWords.value.length) {
     ui.notify('対象の単語がありません')
@@ -442,6 +450,7 @@ function settingsObj(extra?: Partial<QuizSettings>): QuizSettings {
     quizType: quizType.value,
     count: wantCount.value,
     ordered: ordered.value,
+    leastAnswered: orderMode.value === 'least',
     importances: impSel.value.length ? impSel.value : undefined,
     labels: labelSel.value.length ? labelSel.value : undefined,
     ...extra,
@@ -806,7 +815,7 @@ function toggleSec(id: number) {
             </div>
           </div>
 
-          <div style="display: flex; gap: 14px; margin-bottom: 14px">
+          <div style="display: flex; flex-wrap: wrap; gap: 12px 14px; margin-bottom: 14px">
             <div style="flex: 1">
               <div class="lab">出題形式</div>
               <div v-seg class="seg2">
@@ -814,11 +823,13 @@ function toggleSec(id: number) {
                 <button :class="{ on: quizType === 'input' }" @click="quizType = 'input'">入力</button>
               </div>
             </div>
-            <div style="flex: 1">
+            <!-- 出題順は 3 択（ランダム・順番・少ない順）なので 1 行に -->
+            <div style="flex: 1 1 100%">
               <div class="lab">出題順</div>
               <div v-seg class="seg2">
-                <button :class="{ on: !ordered }" @click="ordered = false">ランダム</button>
-                <button :class="{ on: ordered }" @click="ordered = true">順番</button>
+                <button :class="{ on: orderMode === 'random' }" @click="orderMode = 'random'">ランダム</button>
+                <button :class="{ on: orderMode === 'ordered' }" @click="orderMode = 'ordered'">順番</button>
+                <button :class="{ on: orderMode === 'least' }" title="回答した回数の少ない単語から出題（同じ回数どうしはランダム）" @click="orderMode = 'least'">少ない順</button>
               </div>
             </div>
           </div>
@@ -1101,8 +1112,8 @@ function toggleSec(id: number) {
     <!-- ============ FLASHCARD ============ -->
     <template v-if="phase === 'flash'">
       <FlashcardPlayer
-        :words="printWords"
-        :ordered="ordered"
+        :words="flashWords"
+        :ordered="orderMode !== 'random'"
         @exit="phase = 'home'"
       />
     </template>
@@ -1246,6 +1257,7 @@ button.vstat.due:disabled .due-go {
 }
 .seg2 button {
   flex: 1;
+  white-space: nowrap;
   padding: 7px;
   border: none;
   border-radius: 7px;

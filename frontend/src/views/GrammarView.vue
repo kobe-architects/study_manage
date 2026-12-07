@@ -17,7 +17,7 @@ import SessionHistory from '@/components/SessionHistory.vue'
 import client from '@/api/client'
 import { grammarApi } from '@/api/grammar'
 import { sessionsApi } from '@/api/sessions'
-import { shuffle } from '@/lib/design'
+import { leastAnsweredFirst, shuffle, type OrderMode } from '@/lib/design'
 import { QuestionTimer } from '@/lib/quizTimer'
 import { CIRCLED, FORMATS, FORMAT_INFO, chapterParts, noText, plainText, questionPreview, statusOf } from '@/lib/grammar'
 import { attachRecordMarks, openCheckSheet } from '@/lib/checkSheet'
@@ -177,7 +177,9 @@ function toggleImp(v: string) {
 }
 type Target = 'all' | 'unanswered' | 'incorrect' | 'unsure' | 'due'
 const target = ref<Target>('all')
-const ordered = ref(false) // 出題順のデフォルトは「ランダム」（ユーザー指示 2026-12-02）
+/** 出題順: 順番／ランダム（既定。ユーザー指示 2026-12-02）／少ない順（回答数の少ない問題から。同数はランダム。ユーザー指示 2026-12-07） */
+const orderMode = ref<OrderMode>('random')
+const ordered = computed(() => orderMode.value === 'ordered')
 const count = ref(10)
 const wantCount = computed(() => {
   const n = Number(count.value)
@@ -308,6 +310,14 @@ function batchFrom(list: GrammarQuestion[], offset: number): GrammarQuestion[] {
   const last = us[us.length - 1]
   return last ? list.slice(offset, last.start + last.len) : []
 }
+/** 回答した回数（正解＋不正解） */
+const answersOf = (q: GrammarQuestion) => (q.stat?.correct ?? 0) + (q.stat?.incorrect ?? 0)
+/** 少ない順: 回答数の少ない問題から（同数はランダム）。ファーストステップは大問の単位（小問の平均の回答数）で並べる */
+function leastFirst(list: GrammarQuestion[]): GrammarQuestion[] {
+  if (!isFirstStep.value) return leastAnsweredFirst(list, answersOf)
+  const groups = unitsOf(list).map((u) => list.slice(u.start, u.start + u.len))
+  return leastAnsweredFirst(groups, (g) => g.reduce((s, q) => s + answersOf(q), 0) / Math.max(1, g.length)).flat()
+}
 /** ランダム: ファーストステップは大問の単位で混ぜる */
 function shuffled(list: GrammarQuestion[]): GrammarQuestion[] {
   if (!isFirstStep.value) return shuffle(list)
@@ -362,7 +372,7 @@ function runQuiz(list: GrammarQuestion[], review = false) {
   startSession(review)
 }
 function start() {
-  const base = ordered.value || target.value === 'due' ? pool.value : shuffled(pool.value)
+  const base = ordered.value || target.value === 'due' ? pool.value : orderMode.value === 'least' ? leastFirst(pool.value) : shuffled(pool.value)
   const list = batchFrom(base, 0)
   if (!list.length) {
     ui.notify('対象の問題がありません')
@@ -718,12 +728,14 @@ watch([listQ, listChapter, listStatus], () => (listLimit.value = 60))
             <button :class="{ on: target === 'due' }" @click="target = 'due'">復習期限</button>
           </div>
 
-          <div style="display: flex; gap: 14px; margin: 12px 0 14px">
-            <div style="flex: 1">
+          <div style="display: flex; flex-wrap: wrap; gap: 12px 14px; margin: 12px 0 14px">
+            <!-- 出題順は 3 択（順番・ランダム・少ない順）なので 1 行に -->
+            <div style="flex: 1 1 100%">
               <div class="lab">出題順</div>
               <div v-seg class="seg3">
-                <button :class="{ on: ordered }" @click="ordered = true">順番</button>
-                <button :class="{ on: !ordered }" @click="ordered = false">ランダム</button>
+                <button :class="{ on: orderMode === 'ordered' }" @click="orderMode = 'ordered'">順番</button>
+                <button :class="{ on: orderMode === 'random' }" @click="orderMode = 'random'">ランダム</button>
+                <button :class="{ on: orderMode === 'least' }" title="回答した回数の少ない問題から出題（同じ回数どうしはランダム）" @click="orderMode = 'least'">少ない順</button>
               </div>
             </div>
             <div style="flex: 1">
@@ -1165,6 +1177,7 @@ button.vstat.due:disabled .due-go {
 }
 .seg3 button {
   flex: 1;
+  white-space: nowrap;
   padding: 7px;
   border: none;
   border-radius: 7px;

@@ -166,3 +166,16 @@ export function shuffle<T>(arr: T[]): T[] {
   }
   return a
 }
+
+/** 出題順（順番／ランダム／回答数の少ない順） */
+export type OrderMode = 'ordered' | 'random' | 'least'
+/**
+ * 回答数の少ない順（ユーザー指示 2026-12-07）: answers が小さいものから。同じ回答数どうしはランダム
+ * （先に混ぜてから安定ソートする。未回答 → 1 回 → 2 回 … の順に、まだあまり解いていない問題から出る）
+ */
+export function leastAnsweredFirst<T>(arr: T[], answers: (x: T) => number): T[] {
+  return shuffle(arr)
+    .map((x, i) => ({ x, i, n: answers(x) }))
+    .sort((a, b) => a.n - b.n || a.i - b.i)
+    .map((o) => o.x)
+}

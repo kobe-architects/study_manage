@@ -404,6 +404,8 @@ export interface QuizSettings {
   importances?: number[]
   labels?: VocabularyLabel[]
   ordered?: boolean
+  /** 回答数の少ない単語から（同数はランダム） */
+  leastAnswered?: boolean
   offset?: number
   vocabularyIds?: number[]
   /** 単語帳の通し番号（No.）で範囲指定。指定時はセクション選択より優先 */
